@@ -371,12 +371,7 @@ function TopicDialog({
 									>
 										<TaskStatusIcon state={state} />
 									</button>
-									<button
-										className="todo-folder-task-title"
-										onClick={() => onOpen(todo.id)}
-									>
-										{todo.title}
-									</button>
+									<span className="todo-folder-task-title">{todo.title}</span>
 								</div>
 								<span className={`todo-folder-task-state task-status-${state}`}>
 									{STATE_LABEL[state]}
@@ -407,7 +402,13 @@ function TopicDialog({
 										dueAt={todo.dueAt}
 										closed={isClosedTodo(todo)}
 									/>
-									<button onClick={() => onOpen(todo.id)}>查看详情 →</button>
+									<button
+										type="button"
+										aria-label={`查看${todo.title}详情`}
+										onClick={() => onOpen(todo.id)}
+									>
+										查看详情 →
+									</button>
 								</footer>
 							</article>
 						);

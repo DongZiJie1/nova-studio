@@ -268,7 +268,7 @@ html:root[data-app-theme="glass-walkers"][data-theme]
 		select,
 		[role="button"],
 		[role="switch"]
-	):focus-visible {
+	):focus-visible:where(:not(.task-multi-filter-search input)) {
 	outline: 2px solid var(--color-accent-start);
 	outline-offset: 2px;
 }

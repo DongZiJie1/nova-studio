@@ -527,7 +527,7 @@
 	min-height: 225px;
 	height: max-content;
 	padding: 22px;
-	border: 1px solid color-mix(in srgb, var(--document-accent) 30%, transparent);
+	border: 1px solid color-mix(in srgb, var(--document-accent) var(--card-edge-strength, 30%), transparent);
 	border-radius: 24px;
 	background:
 		linear-gradient(145deg, var(--card-glass), transparent 58%),
@@ -552,7 +552,7 @@
 	background:
 		radial-gradient(
 			ellipse at 0% 0%,
-			color-mix(in srgb, var(--card-tint) 22%, transparent),
+			color-mix(in srgb, var(--card-tint) var(--card-tint-strength, 22%), transparent),
 			transparent 65%
 		),
 		linear-gradient(
@@ -577,12 +577,15 @@
 		0 2px 4px #22364d10;
 }
 .todo-folder-task-in_progress {
-	--document-accent: #9f624c;
-	--card-tint: #deb69f;
+	--document-accent: #a45532;
+	--card-tint: #efb285;
+	--card-edge-strength: 48%;
+	--card-tint-strength: 43%;
 }
 .todo-folder-task-completed {
-	--document-accent: #307e66;
-	--card-tint: #98c6b5;
+	--document-accent: #236d58;
+	--card-tint: #8ac4af;
+	--card-tint-strength: 32%;
 }
 .todo-folder-task-abandoned {
 	--document-accent: #737180;
@@ -603,15 +606,17 @@
 	background:
 		radial-gradient(
 			ellipse at 0% 0%,
-			color-mix(in srgb, var(--card-tint) 12%, transparent),
+			color-mix(in srgb, var(--card-tint) var(--card-tint-strength, 12%), transparent),
 			transparent 65%
 		), linear-gradient(125deg, #ffffff06, transparent 45%, #ffffff03);
 }
 :root[data-theme="midnight"] .todo-folder-task-in_progress {
-	--document-accent: #e0b49d;
+	--document-accent: #f1b083;
+	--card-tint-strength: 23%;
 }
 :root[data-theme="midnight"] .todo-folder-task-completed {
-	--document-accent: #94cdb8;
+	--document-accent: #a2dcc6;
+	--card-tint-strength: 19%;
 }
 :root[data-theme="midnight"] .todo-folder-task-ready {
 	--document-accent: #b2c4dd;
@@ -625,6 +630,8 @@
 	gap: 11px;
 }
 .todo-folder-task .task-status {
+	position: relative;
+	z-index: 2;
 	flex-shrink: 0;
 	width: 27px;
 	height: 27px;
@@ -645,7 +652,6 @@
 	font-weight: 600;
 	font-size: 15px;
 	line-height: 1.6;
-	cursor: pointer;
 	overflow-wrap: anywhere;
 	display: -webkit-box;
 	-webkit-line-clamp: 3;
@@ -666,6 +672,18 @@
 	border: 1px solid color-mix(in srgb, var(--document-accent) 12%, transparent);
 	background: color-mix(in srgb, var(--card-tint) 14%, transparent);
 	box-shadow: inset 0 1px 0 #ffffff38;
+}
+.todo-folder-task-in_progress .todo-folder-task-state {
+	font-weight: 600;
+	border-color: color-mix(in srgb, var(--document-accent) 38%, transparent);
+	background: color-mix(in srgb, var(--card-tint) 24%, transparent);
+}
+.todo-folder-task-completed .todo-folder-task-state {
+	font-weight: 600;
+	color: var(--color-bg-primary);
+	border-color: transparent;
+	background: var(--document-accent);
+	box-shadow: none;
 }
 .todo-folder-task-state::before {
 	content: "";
@@ -726,6 +744,7 @@
 	box-shadow: inset 0 1px 0 #ffffff50;
 }
 .todo-folder-task footer {
+	position: static;
 	margin-top: auto;
 	padding-top: 15px;
 	display: flex;
@@ -743,6 +762,17 @@
 	color: var(--color-text-secondary);
 	font-size: 11px;
 	cursor: pointer;
+}
+.todo-folder-task footer > button::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	border-radius: 24px;
+}
+.todo-folder-task footer > button:focus-visible::after {
+	outline: 2px solid #6485bb;
+	outline-offset: 2px;
 }
 .todo-folder-task footer > button:hover {
 	color: var(--color-text-primary);
