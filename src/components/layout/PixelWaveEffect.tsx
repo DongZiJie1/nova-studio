@@ -6,18 +6,18 @@ const wave = {
   canvasHeight: 27,
   peakHeight: 21,
   maxHeight: 24,
-  halfTripMs: 4000,
+  heartbeatMs: 1150,
   fadeInMs: 300,
   fadeOutMs: 400,
   bloom: 1.6,
   spectrum: [
-    [42, 226, 174],
-    [42, 202, 238],
+    [76, 255, 198],
+    [69, 228, 255],
     [137, 207, 255],
-    [190, 159, 255],
+    [204, 177, 255],
     [255, 153, 216],
-    [250, 69, 151],
-    [255, 157, 69],
+    [255, 100, 179],
+    [255, 176, 84],
   ],
 } as const;
 
@@ -27,54 +27,60 @@ const smooth = (value: number) => {
   return t * t * (3 - 2 * t);
 };
 
-// Fixed phases keep neighboring cells independent without frame-to-frame noise.
-function phase(column: number, row: number) {
-  const value = Math.sin(column * 127.1 + row * 311.7) * 43758.5453;
-  return (value - Math.floor(value)) * 2 * Math.PI;
+function noise(seed: number) {
+  const value = Math.sin(seed) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+function pixelBrightness(column: number, row: number, time: number) {
+  const seed = column * 127.1 + row * 311.7;
+  const clock = time * (3 + 3 * noise(seed)) + noise(seed + 37) * 13;
+  const step = Math.floor(clock);
+  const from = noise(seed + step * 74.7);
+  const to = noise(seed + (step + 1) * 74.7);
+  return from + (to - from) * smooth(clock - step);
 }
 
 function paint(ctx: CanvasRenderingContext2D, width: number, density: number, elapsed: number, strength: number) {
   const { canvas } = ctx;
   const time = elapsed / 1000;
-  const spread = width * (0.335 + 0.036 * Math.sin(time * 1.05));
-  const radius = spread / 2;
-  const margin = Math.min(22, width * 0.06);
-  const travel = (1 - Math.cos(Math.PI * elapsed / wave.halfTripMs)) / 2;
-  const center = radius + margin + (width - spread - 2 * margin) * travel;
-  const height = (wave.peakHeight + 1.6 * Math.sin(time * 1.7)) * (0.12 + 0.88 * strength);
+  const beat = (elapsed % wave.heartbeatMs) / wave.heartbeatMs;
+  const contraction = Math.exp(-(((beat - 0.19) / 0.065) ** 2));
+  const rebound = Math.exp(-(((beat - 0.35) / 0.085) ** 2));
+  const heartbeat = contraction + 0.52 * rebound;
+  const height = (14 + (wave.peakHeight - 14) * heartbeat) * strength;
   const pitch = wave.pixel + wave.gap;
   const size = Math.max(1, Math.round(wave.pixel * density));
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.shadowBlur = wave.bloom * density;
 
-  const firstColumn = Math.max(0, Math.floor((center - radius) / pitch));
-  const lastColumn = Math.min(Math.floor((width - wave.pixel) / pitch), Math.ceil((center + radius) / pitch));
-  for (let column = firstColumn; column <= lastColumn; column++) {
-    const x = column * pitch;
-    const offset = (x + wave.pixel / 2 - center) / radius;
-    const distance = Math.abs(offset);
-    const edge = smooth((1 - distance) / 0.25);
-    if (edge === 0) continue;
-
-    const contour = 1 + 0.07 * Math.sin(offset * 8 - time * 2) + 0.04 * Math.cos(offset * 15 + time * 1.3);
-    const envelope = height * Math.exp(-2.45 * offset * offset) * contour * edge;
-    const hue = clamp((offset + 1) / 2 + 0.075 * Math.sin(time * 0.67)) * (wave.spectrum.length - 1);
+  const columns = Math.floor((width + wave.gap) / pitch);
+  const gridWidth = columns * pitch - wave.gap;
+  const inset = (width - gridWidth) / 2;
+  for (let column = 0; column < columns; column++) {
+    const x = inset + column * pitch;
+    const offset = (x + wave.pixel / 2) / width * 2 - 1;
+    const centerWeight = Math.exp(-3.6 * offset * offset);
+    const lightingThreshold = 0.13 + 0.49 * Math.abs(offset) ** 1.25;
+    const contour = 1 + 0.06 * Math.sin(offset * 13 + time * 1.6);
+    const envelope = (wave.pixel + height * centerWeight * contour) * (0.6 + 0.4 * strength);
+    const hue = clamp((offset + 1) / 2 + 0.035 * Math.sin(time * 0.65)) * (wave.spectrum.length - 1);
     const index = Math.min(Math.floor(hue), wave.spectrum.length - 2);
     const from = wave.spectrum[index];
     const to = wave.spectrum[index + 1];
     const mix = hue - index;
 
     for (let row = 0; row <= (wave.maxHeight - wave.pixel) / pitch; row++) {
-      const cellPhase = phase(column, row);
-      const pulse = 0.5 + 0.5 * Math.sin(time * 2.25 + cellPhase);
+      const pulse = pixelBrightness(column, row, time);
       const crest = envelope - row * pitch;
       const body = smooth(crest / wave.pixel);
-      const particle = 0.35 * edge * smooth((crest + pitch) / pitch) * smooth((pulse - 0.87) / 0.13);
-      const alpha = strength * Math.max(body, particle) * (0.24 + 0.69 * pulse);
+      const particle = 0.35 * centerWeight * smooth((crest + pitch) / pitch) * smooth((pulse - 0.75) / 0.25);
+      const lit = smooth((pulse + 0.08 * heartbeat - lightingThreshold) / 0.22);
+      const alpha = strength * Math.max(body, particle) * lit * (0.52 + 0.32 * pulse + 0.15 * heartbeat);
       if (alpha < 0.018) continue;
 
-      const white = 0.64 * smooth((pulse - 0.92) / 0.08) * body;
+      const white = 0.64 * smooth((pulse - 0.7) / 0.3) * body;
       const color = from.map((channel, i) => {
         const base = channel + (to[i] - channel) * mix;
         return Math.round(base + (255 - base) * white);
@@ -128,7 +134,7 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
       }
 
       if (reducedMotion.matches) {
-        motion.elapsed = wave.halfTripMs / 2;
+        motion.elapsed = wave.heartbeatMs * 0.7;
       } else {
         motion.elapsed += delta;
       }
