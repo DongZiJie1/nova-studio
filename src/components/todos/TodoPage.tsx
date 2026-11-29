@@ -1016,7 +1016,7 @@ export function TodoPage({ projects, onRunTodo, onOpenSession }: TodoPageProps) 
         </div>
       ) : mode === "folder" ? (
         <TodoFolderView items={visible} topic={folderTopic} onTopic={setFolderTopic}
-          suspended={!!selected || !!creating || !!pendingDelete} busy={busy}
+          suspended={!!selected || !!creating || !!pendingDelete} detailOpen={!!selected} busy={busy}
           onOpen={(id) => { setEditFromRow(false); setSelectedId(id); }}
           onCreate={openCreateTodo} onToggle={toggleTodo} />
       ) : mode === "tree" ? (

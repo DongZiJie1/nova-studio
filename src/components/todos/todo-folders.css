@@ -454,6 +454,9 @@
 .todo-folder-backdrop[hidden] {
 	display: none;
 }
+.todo-task-page:has(.todo-folder-backdrop[inert]:not([hidden])) .task-detail-backdrop {
+	background: transparent;
+}
 .todo-folder-dialog {
 	width: min(1100px, 100%);
 	max-height: 100%;

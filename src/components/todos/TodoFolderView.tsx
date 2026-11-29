@@ -93,6 +93,7 @@ interface Props {
 	items: TodoItem[];
 	topic: string | null;
 	suspended: boolean;
+	detailOpen: boolean;
 	busy: boolean;
 	onTopic: (topic: string | null) => void;
 	onOpen: (id: string) => void;
@@ -104,6 +105,7 @@ export function TodoFolderView({
 	items,
 	topic,
 	suspended,
+	detailOpen,
 	busy,
 	onTopic,
 	onOpen,
@@ -255,6 +257,7 @@ export function TodoFolderView({
 					label={active.label}
 					items={active.items}
 					suspended={suspended}
+					detailOpen={detailOpen}
 					busy={busy}
 					onClose={() => onTopic(null)}
 					onOpen={onOpen}
@@ -270,6 +273,7 @@ function TopicDialog({
 	label,
 	items,
 	suspended,
+	detailOpen,
 	busy,
 	onClose,
 	onOpen,
@@ -312,7 +316,8 @@ function TopicDialog({
 	return (
 		<div
 			className="todo-folder-backdrop"
-			hidden={suspended}
+			hidden={suspended && !detailOpen}
+			inert={suspended}
 			onMouseDown={(event) => {
 				if (event.target === event.currentTarget) onClose();
 			}}
@@ -321,7 +326,7 @@ function TopicDialog({
 				ref={ref}
 				className="todo-folder-dialog"
 				role="dialog"
-				aria-modal="true"
+				aria-modal={!suspended}
 				aria-label={`${label}的待办`}
 			>
 				<header>

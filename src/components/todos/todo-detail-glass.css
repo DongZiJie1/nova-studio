@@ -17,6 +17,8 @@
 		linear-gradient(140deg, #ffffff08, transparent 52%), #111621ed;
 	backdrop-filter: blur(26px) saturate(140%);
 	-webkit-backdrop-filter: blur(26px) saturate(140%);
+	will-change: auto;
+	transition: none;
 	box-shadow:
 		inset 0 1px 0 var(--detail-rim),
 		inset 1px 0 0 #ffffff10,
@@ -42,6 +44,9 @@
 		inset 1px 0 0 #ffffffa0,
 		0 24px 70px #14243b26;
 }
+.todo-task-page .task-detail-backdrop .todo-detail-liquid .todo-detail-fields {
+	animation: none;
+}
 .todo-task-page
 	.task-detail-backdrop
 	.todo-detail.todo-detail-liquid
@@ -52,8 +57,8 @@
 	background:
 		radial-gradient(ellipse at 0 0, var(--detail-wash), transparent 70%),
 		linear-gradient(135deg, var(--detail-film), transparent 80%);
-	backdrop-filter: blur(12px) saturate(135%);
-	-webkit-backdrop-filter: blur(12px) saturate(135%);
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
 	box-shadow:
 		inset 0 1px 0 var(--detail-rim),
 		inset 1px 0 0 #ffffff12,
@@ -182,8 +187,8 @@
 .todo-task-page .task-detail-backdrop .todo-detail.todo-detail-liquid > footer {
 	border-top: 1px solid var(--detail-edge);
 	background: linear-gradient(135deg, var(--detail-film), var(--detail-wash));
-	backdrop-filter: blur(18px) saturate(130%);
-	-webkit-backdrop-filter: blur(18px) saturate(130%);
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
 	box-shadow: inset 0 1px 0 var(--detail-rim);
 }
 @media (max-width: 640px) {
