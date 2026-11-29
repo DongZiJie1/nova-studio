@@ -12649,7 +12649,7 @@ body {
 
 :root[data-theme="arctic-dawn"] [data-custom-background="true"] .studio-sidebar > *,
 :root[data-theme="arctic-dawn"] [data-custom-background="true"] .conversation-task-summary > *,
-:root[data-theme="arctic-dawn"] [data-custom-background="true"] .nova-input > :not(.nova-input-lulu) {
+:root[data-theme="arctic-dawn"] [data-custom-background="true"] .nova-input > :not(.nova-input-lulu, .pixel-wave-effect) {
   position: relative;
   z-index: 1;
 }
@@ -15671,9 +15671,27 @@ body {
 }
 
 /* Controls live above the two decorative layers. */
-.nova-input > :not(.nova-input-lulu) {
+.nova-input > :not(.nova-input-lulu, .pixel-wave-effect) {
   position: relative;
   z-index: 1;
+}
+
+.nova-input > .pixel-wave-effect {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pixel-wave-effect canvas {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  visibility: hidden;
 }
 
 .nova-input > .nova-input-lulu {

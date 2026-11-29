@@ -3,6 +3,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent a
 import "./glacier-glass.css";
 import { GlassWalkersBackground } from "./GlassWalkersBackground";
 import { Background } from "./Background";
+import { PixelWaveEffect } from "./PixelWaveEffect";
 import { resizeComposerTextarea } from "./composer-resize";
 import { useAgentStore, agentStateFromInfo, type AgentState, type AvailableModel } from "../../stores/agent-store";
 import { useNotificationStore } from "../../stores/notification-store";
@@ -4410,6 +4411,9 @@ export function AppShell() {
               <div
                 className={`nova-input${isDragOver ? " nova-input-dragover" : ""}`}
               >
+                {!settingsOpen && conversationView === "chat" && (
+                  <PixelWaveEffect active={activeAgent?.status === "streaming"} />
+                )}
                 <img className="nova-input-lulu" src="/images/composer-lulu.webp" alt="" draggable={false} />
                 {/* Attachment previews */}
                 {pendingAttachments.length > 0 && (() => {
