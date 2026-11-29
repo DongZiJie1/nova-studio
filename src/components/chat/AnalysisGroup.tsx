@@ -1,67 +1,118 @@
-import { useId, useState } from "react";
-import { ChevronRight, Sparkles } from "lucide-react";
+import type { ReactNode } from "react";
+import { Brain, ChevronRight, GitBranch, Loader2, Sparkles, type LucideIcon } from "lucide-react";
 import type { ChatMessage, ToolCall } from "../../stores/agent-store";
+import { Markdown } from "./Markdown";
 import { MemoryRetrievalCard } from "./MemoryRetrievalCard.tsx";
-import { ThinkingCard } from "./ThinkingCard.tsx";
-import { ToolCallCard } from "./ToolCallCard.tsx";
+import { ToolDetail, toolIcon, toolSummary } from "./ToolCallCard.tsx";
 
-export function AnalysisGroup({ activities, tools, thinking, running }: {
+const toolLabels: Record<string, string> = {
+  read: "读取文件", edit: "修改文件", write: "写入文件",
+  bash: "执行命令", shell: "执行命令", grep: "搜索代码",
+  find: "查找文件", glob: "查找文件", ls: "查看目录",
+  web_search: "网络搜索", fetch_url: "读取网页",
+  nova_data: "查询数据", todo: "更新待办",
+  read_memory: "回忆", search_memory: "回忆", retrieve_memory: "回忆",
+  write_memory: "整理记忆", write_user_memory: "整理记忆",
+  query_scheduled_tasks: "查询计划任务", write_scheduled_task: "更新计划任务",
+  ask_user_question: "等待你的回答",
+};
+
+interface Step {
+  id: string;
+  icon: LucideIcon;
+  label: string;
+  subtitle?: string;
+  timestamp?: number;
+  status?: string;
+  active?: boolean;
+  detail?: ReactNode;
+}
+
+function toolStep(tool: ToolCall, timestamp?: number): Step {
+  const active = tool.status === "running" || tool.status === "pending";
+  return {
+    id: tool.id,
+    icon: toolIcon(tool.name),
+    label: toolLabels[tool.name] ?? tool.name,
+    subtitle: toolSummary(tool.name, tool.args),
+    status: tool.status === "error" ? "失败" : active ? "进行中" : undefined,
+    active,
+    timestamp,
+    detail: tool.args !== undefined || tool.result !== undefined
+      ? <ToolDetail name={tool.name} args={tool.args} result={tool.result} />
+      : undefined,
+  };
+}
+
+function elapsedLabel(start?: number, end?: number) {
+  if (start === undefined || end === undefined || end < start) return undefined;
+  const seconds = Math.floor((end - start) / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function AnalysisGroup({ activities, tools, thinking, running, turnStartedAt }: {
   activities: ChatMessage[];
   tools: ToolCall[];
   thinking: string;
   running: boolean;
+  turnStartedAt?: number;
 }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  const activeTools = [...activities.flatMap(activity => activity.toolCalls ?? []), ...tools]
-    .filter(tool => tool.status === "running" || tool.status === "pending");
-  const activeTool = activeTools[activeTools.length - 1];
-  const busy = running || activeTools.length > 0;
-  const actions: Record<string, string> = {
-    read: "读取文件", edit: "修改文件", write: "写入文件",
-    bash: "执行命令", shell: "执行命令", grep: "搜索代码",
-    find: "查找文件", glob: "查找文件", ls: "查看目录",
-    nova_data: "查询数据", todo: "更新待办",
-    read_memory: "回忆", search_memory: "回忆", retrieve_memory: "回忆",
-    write_memory: "整理记忆", write_user_memory: "整理记忆",
-    query_scheduled_tasks: "查询计划任务", write_scheduled_task: "更新计划任务",
-    ask_user_question: "等待你的回答",
-  };
-  const latestActivity = activities[activities.length - 1];
-  const label = activeTool
-    ? `Nova 正在${actions[activeTool.name] ?? `调用 ${activeTool.name}`}`
-    : busy
-      ? thinking ? "Nova 正在思考"
-        : latestActivity?.role === "memory" ? "Nova 正在回忆" : "Nova 正在思考"
-      : "Nova 已完成分析";
-  const renderTool = (tool: ToolCall) => (
-    <ToolCallCard key={tool.id} name={tool.name} status={tool.status} args={tool.args} result={tool.result} />
-  );
+  const steps = activities.flatMap((activity): Step[] => {
+    if (activity.role === "thinking") {
+      return [{
+        id: activity.id, icon: Sparkles, label: "思考", timestamp: activity.timestamp,
+        detail: <div className="activity-detail thinking-message"><Markdown content={activity.content} highlightCode={false} /></div>,
+      }];
+    }
+    if (activity.role === "memory") {
+      return [{
+        id: activity.id, icon: Brain, label: "回忆", timestamp: activity.timestamp,
+        detail: <MemoryRetrievalCard content={activity.content} />,
+      }];
+    }
+    return (activity.toolCalls ?? []).map(tool => toolStep(tool, activity.timestamp));
+  });
+  steps.push(...tools.map(tool => toolStep(tool)));
+  if (thinking || (running && !steps.some(step => step.active))) {
+    steps.push({
+      id: "live-thinking", icon: Sparkles, label: "思考", active: true, status: "进行中",
+      detail: thinking ? <div className="activity-detail thinking-message"><Markdown content={thinking} highlightCode={false} /></div> : undefined,
+    });
+  }
+  if (!steps.length) return null;
+
   return (
-    <div className={`msg-row msg-row-special analysis-group${open ? " is-open" : ""}${busy ? " is-running" : ""}`}>
-      <button type="button" className="analysis-group-summary" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}>
-        <span className="analysis-group-icon" aria-hidden="true">
-          <Sparkles size={15} className="analysis-group-spark" />
-          <ChevronRight size={15} className="analysis-group-chevron" />
-        </span>
-        <span className="analysis-group-label" title={label} aria-live="polite">{label}</span>
-        {busy && <span className="analysis-group-dots" aria-hidden="true"><i /><i /><i /></span>}
-      </button>
-      {open && (
-        <div id={panelId} className="analysis-group-panel">
-          {activities.map((activity) => {
-            if (activity.role === "thinking") {
-              return <ThinkingCard key={activity.id} content={activity.content} />;
-            }
-            if (activity.role === "memory") {
-              return <MemoryRetrievalCard key={activity.id} content={activity.content} />;
-            }
-            return <div key={activity.id}>{activity.toolCalls?.map(renderTool)}</div>;
-          })}
-          {tools.map(renderTool)}
-          {thinking && <ThinkingCard content={thinking} streaming />}
-        </div>
-      )}
-    </div>
+    <section className="msg-row msg-row-special analysis-group" aria-label="执行进度">
+      <header className="analysis-group-header">
+        <GitBranch size={16} aria-hidden="true" />
+        <span>执行进度</span>
+        <span className="analysis-group-count">{steps.length} 步</span>
+      </header>
+      <ol className="analysis-group-steps">
+        {steps.map(({ id, icon: Icon, label, subtitle, timestamp, status, active, detail }) => {
+          const elapsed = elapsedLabel(turnStartedAt, timestamp);
+          const row = (
+            <>
+              <span className="analysis-step-icon"><Icon size={15} aria-hidden="true" /></span>
+              <span className="analysis-step-label">{label}</span>
+              {subtitle && <span className="analysis-step-subtitle" title={subtitle}>{subtitle}</span>}
+              {status && <span className="analysis-step-status">{active && <Loader2 size={12} className="tool-spin" aria-hidden="true" />}{status}</span>}
+              {elapsed && <span className="analysis-step-time" title="距本轮提问的时间">{elapsed}</span>}
+              {detail && <ChevronRight size={13} className="analysis-step-chevron" aria-hidden="true" />}
+            </>
+          );
+          return (
+            <li className="analysis-step" key={id} aria-current={active ? "step" : undefined}>
+              {detail ? (
+                <details>
+                  <summary className="analysis-step-row">{row}</summary>
+                  <div className="analysis-step-detail">{detail}</div>
+                </details>
+              ) : <div className="analysis-step-row">{row}</div>}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }

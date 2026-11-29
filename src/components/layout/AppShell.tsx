@@ -499,9 +499,10 @@ const ChatHistory = memo(function ChatHistory({
   onRevertFileChange,
   onReviewFileChange,
 }: ChatHistoryProps) {
-  const groups: Array<{ id: string; activities: AgentState["messages"]; message?: AgentState["messages"][number] }> = [];
+  const groups: Array<{ id: string; activities: AgentState["messages"]; turnStartedAt?: number; message?: AgentState["messages"][number] }> = [];
   let pending: AgentState["messages"] = [];
   let analysisId = "initial-analysis";
+  let turnStartedAt: number | undefined;
   for (const message of messages) {
     // Retrieved memories are context produced before the reply, so they belong in
     // the same collapsible analysis block as thinking and tool activity.
@@ -509,17 +510,18 @@ const ChatHistory = memo(function ChatHistory({
       pending.push(message);
     } else {
       if (pending.length) {
-        groups.push({ id: analysisId, activities: pending });
+        groups.push({ id: analysisId, activities: pending, turnStartedAt });
         pending = [];
       }
       groups.push({ id: message.id, activities: [], message });
       analysisId = `${message.id}-analysis`;
+      if (message.role === "user") turnStartedAt = message.timestamp;
     }
   }
   if (pending.length || liveTools.size || liveThinking || analyzing) {
-    groups.push({ id: analysisId, activities: pending });
+    groups.push({ id: analysisId, activities: pending, turnStartedAt });
   }
-  return groups.map(({ id, activities, message }, index) => message ? (
+  return groups.map(({ id, activities, message, turnStartedAt }, index) => message ? (
     <div
       key={message.id}
       id={message.role === "user" ? `conversation-turn-${message.id}` : undefined}
@@ -542,6 +544,7 @@ const ChatHistory = memo(function ChatHistory({
     <AnalysisGroup
       key={id}
       activities={activities}
+      turnStartedAt={turnStartedAt}
       tools={index === groups.length - 1 ? Array.from(liveTools.values()) : []}
       thinking={index === groups.length - 1 ? liveThinking : ""}
       running={index === groups.length - 1 && analyzing}
