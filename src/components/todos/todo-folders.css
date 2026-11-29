@@ -508,6 +508,7 @@
 	padding: 26px 30px 32px;
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	grid-auto-rows: minmax(max-content, auto);
 	gap: 20px;
 	align-items: stretch;
 	background:
@@ -524,6 +525,7 @@
 	flex-direction: column;
 	min-width: 0;
 	min-height: 225px;
+	height: max-content;
 	padding: 22px;
 	border: 1px solid color-mix(in srgb, var(--document-accent) 30%, transparent);
 	border-radius: 24px;
