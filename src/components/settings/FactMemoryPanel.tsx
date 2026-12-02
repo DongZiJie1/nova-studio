@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Filter, LoaderCircle, Pencil, Pin, PinOff, Search, Timer, X } from "lucide-react";
 import {
   getFactMemory,
+  getFactMemorySource,
   setMemoryRetrievalInterval,
   updateFactMemory,
   type FactApplicability,
   type FactMemoryFact,
   type FactMemoryPatch,
   type FactMemoryState,
+  type FactSourceMessage,
   type MemoryFactAction,
 } from "../../lib/tauri-bridge";
 
@@ -358,9 +360,10 @@ interface FactCardProps {
   busy: boolean;
   onAction: (fact: FactMemoryFact, action: MemoryFactAction) => void;
   onEdit: (fact: FactMemoryFact) => void;
+  onSource: (fact: FactMemoryFact) => void;
 }
 
-function FactCard({ fact, busy, onAction, onEdit }: FactCardProps) {
+function FactCard({ fact, busy, onAction, onEdit, onSource }: FactCardProps) {
   const tooltipId = useId();
   const editHint = "编辑：修改正文、类型、重要度、适用范围和主题。";
   const pinHint = fact.pinned
@@ -392,6 +395,9 @@ function FactCard({ fact, busy, onAction, onEdit }: FactCardProps) {
         {sessionFile && (
           <p className="fact-memory-source" title={sessionFile}>
             来源会话 {basename(sessionFile)}
+            {!!fact.source?.entryIds?.length && (
+              <> · <button type="button" className="underline" onClick={() => onSource(fact)}>查看来源</button></>
+            )}
           </p>
         )}
       </div>
@@ -445,6 +451,49 @@ function FactCard({ fact, busy, onAction, onEdit }: FactCardProps) {
   );
 }
 
+function FactSourceDialog({ fact, onClose }: { fact: FactMemoryFact; onClose: () => void }) {
+  const [messages, setMessages] = useState<FactSourceMessage[]>();
+  const [sourceError, setSourceError] = useState<string>();
+  const headingId = useId();
+  const sourceMessage = useRef<HTMLElement>(null);
+  const firstSourceId = messages?.find(({ isSource }) => isSource)?.id;
+  useEffect(() => {
+    let active = true;
+    void getFactMemorySource(fact.id).then(
+      (result) => { if (active) setMessages(result); },
+      (error) => { if (active) setSourceError(String(error)); },
+    );
+    return () => { active = false; };
+  }, [fact.id]);
+  useEffect(() => {
+    sourceMessage.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [firstSourceId]);
+  return createPortal(
+    <div className="personalization-modal-backdrop" onMouseDown={onClose}>
+      <section className="personalization-form personalization-modal" role="dialog" aria-modal="true"
+        aria-labelledby={headingId} onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+        <header className="personalization-modal-header">
+          <div><h2 id={headingId}>来源会话</h2><p>{fact.text}</p></div>
+          <button type="button" autoFocus className="personalization-modal-close" aria-label="关闭" onClick={onClose}><X size={16} /></button>
+        </header>
+        <div className="personalization-modal-fields" style={{ maxHeight: "55vh", overflowY: "auto" }}>
+          {sourceError ? <p role="alert">{sourceError}</p> : !messages ? (
+            <p role="status">正在读取来源…</p>
+          ) : messages.map((message) => (
+            <article key={message.id} ref={message.id === firstSourceId ? sourceMessage : undefined} className={message.isSource ? "suggestion-card" : undefined}>
+              <strong>{message.isSource ? (message.role === "user" ? "来源用户消息" : "旧记录的定位锚点") : (message.role === "user" ? "用户" : "Nova")}</strong>
+              {message.isSource && <p className="suggestion-date">消息 ID　{message.id}</p>}
+              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.text}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 export function FactMemoryPanel() {
   const intervalHintId = useId();
   const [data, setData] = useState<FactMemoryState | null>(null);
@@ -453,6 +502,7 @@ export function FactMemoryPanel() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingFact, setEditingFact] = useState<FactMemoryFact | null>(null);
+  const [sourceFact, setSourceFact] = useState<FactMemoryFact | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showArchived, setShowArchived] = useState(false);
@@ -699,6 +749,7 @@ export function FactMemoryPanel() {
                 busy={busyId === fact.id}
                 onAction={(target, action) => void runAction(target, action)}
                 onEdit={setEditingFact}
+                onSource={setSourceFact}
               />
             ))}
           </section>
@@ -717,6 +768,7 @@ export function FactMemoryPanel() {
               busy={false}
               onAction={(target, action) => void runAction(target, action)}
               onEdit={setEditingFact}
+              onSource={setSourceFact}
             />
           ))}
         </section>
@@ -728,6 +780,7 @@ export function FactMemoryPanel() {
           onSaved={() => void refresh()}
         />
       )}
+      {sourceFact && <FactSourceDialog key={sourceFact.id} fact={sourceFact} onClose={() => setSourceFact(null)} />}
     </section>
   );
 }

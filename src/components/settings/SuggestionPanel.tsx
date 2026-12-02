@@ -12,6 +12,8 @@ const ACTION_LABELS: Record<SuggestionAction, string> = {
   create: "新建",
   append: "追加",
   update: "更新",
+  correct_fact: "纠正事实",
+  archive_fact: "归档事实",
 };
 
 function formatDate(iso: string): string {
@@ -29,7 +31,8 @@ export function SuggestionPanel() {
 
   const refresh = useCallback(async () => {
     try {
-      setSuggestions(await getMemorySuggestions());
+      const pending = await getMemorySuggestions();
+      setSuggestions(pending.sort((left, right) => (right.correction?.importance ?? 0) - (left.correction?.importance ?? 0)));
       setError(null);
     } catch (reason) {
       setError(String(reason));
@@ -55,11 +58,13 @@ export function SuggestionPanel() {
       setNotice(null);
       try {
         await resolveMemorySuggestion({ id: suggestion.id, action });
-        setNotice(
-          action === "accept"
-            ? "已接受：画像已更新，相关事实已归档。切换到「画像」或「事实」即可看到最新内容。"
-            : "已拒绝该建议，相关事实保持原状。",
-        );
+        const acceptedMessage =
+          suggestion.action === "correct_fact"
+            ? "事实已更新，新会话可召回更新后的记忆。"
+            : suggestion.action === "archive_fact"
+              ? "事实已归档。"
+              : "画像已更新，相关事实已归档。";
+        setNotice(action === "accept" ? acceptedMessage : "已拒绝该建议，相关事实保持原状。");
         await refresh();
       } catch (reason) {
         setError(String(reason));
@@ -91,7 +96,7 @@ export function SuggestionPanel() {
         </div>
       ) : suggestions.length === 0 ? (
         <p className="personalization-empty">
-          暂无待确认的建议。Nova 在会话结束时评审值得长期保留的事实，只有你在这里接受后才会写进画像。
+          暂无待确认的画像更新或事实纠正建议。
         </p>
       ) : (
         suggestions.map((suggestion) => (
@@ -103,7 +108,16 @@ export function SuggestionPanel() {
               <h2>{suggestion.title}</h2>
               <span className="suggestion-fact-count">{suggestion.factIds.length} 条事实</span>
             </header>
-            <p className="suggestion-content">{suggestion.proposedContent}</p>
+            {suggestion.correction && (
+              <>
+                <p className="suggestion-content">旧记忆：{suggestion.previousContent}</p>
+                <p className="suggestion-reason">你的原话：{suggestion.correction.quote}</p>
+              </>
+            )}
+            <p className="suggestion-content">
+              {suggestion.correction && "建议："}
+              {suggestion.proposedContent}
+            </p>
             {suggestion.reason && <p className="suggestion-reason">原因：{suggestion.reason}</p>}
             <div className="suggestion-card-footer">
               <span className="suggestion-date">{formatDate(suggestion.createdAt)}</span>

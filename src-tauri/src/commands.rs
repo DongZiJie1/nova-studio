@@ -3,6 +3,7 @@ use crate::agent_manager::AgentManager;
 use crate::rpc_types::{AgentInfo, FileReference, ImageContent, SpawnRequest};
 use crate::worktree::{MergeOutcome, WorktreeStatus};
 use std::collections::VecDeque;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{Emitter, State};
@@ -1239,6 +1240,99 @@ pub async fn get_memory_suggestions() -> Result<Vec<serde_json::Value>, String> 
     let path = memory_file_path("suggestions.json")?;
     let suggestions = read_memory_array(&path, "suggestions")?;
     Ok(pending_suggestions(suggestions))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactSourceMessage {
+    id: String,
+    role: String,
+    text: String,
+    is_source: bool,
+}
+
+#[tauri::command]
+pub async fn get_fact_memory_source(id: String) -> Result<Vec<FactSourceMessage>, String> {
+    let id = validate_memory_id(&id, "fact_")?;
+    let path = memory_file_path("facts.json")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let facts = read_memory_array(&path, "facts")?;
+        let fact = facts
+            .iter()
+            .find(|fact| json_string_field(fact, "id") == Some(id.as_str()))
+            .ok_or_else(|| "找不到这条事实记忆".to_string())?;
+        read_fact_source(fact)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_fact_source(fact: &serde_json::Value) -> Result<Vec<FactSourceMessage>, String> {
+    let source = &fact["source"];
+    let path = json_string_field(source, "sessionFile")
+        .filter(|path| Path::new(path).is_absolute() && Path::new(path).extension().is_some_and(|ext| ext == "jsonl"))
+        .ok_or_else(|| "这条记忆没有可打开的来源会话".to_string())?;
+    let session_id = json_string_field(source, "sessionId").filter(|id| !id.is_empty())
+        .ok_or_else(|| "这条记忆缺少来源会话 ID".to_string())?;
+    let ids: Vec<&str> = source["entryIds"].as_array().into_iter().flatten()
+        .filter_map(serde_json::Value::as_str).collect();
+    if ids.is_empty() {
+        return Err("这条记忆没有记录来源消息 ID".into());
+    }
+    let file = std::fs::File::open(path).map_err(|_| "无法打开来源会话文件".to_string())?;
+    let mut lines = std::io::BufReader::new(file).lines();
+    let header: serde_json::Value = lines.next().and_then(Result::ok)
+        .and_then(|line| serde_json::from_str(&line).ok()).ok_or_else(|| "来源会话头无效".to_string())?;
+    if json_string_field(&header, "type") != Some("session") || json_string_field(&header, "id") != Some(session_id) {
+        return Err("来源文件与会话 ID 不匹配".into());
+    }
+    let entries: Vec<serde_json::Value> = lines.map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str(&line).ok()).collect();
+    let mut positions = std::collections::HashMap::new();
+    let mut includes_source = vec![false; entries.len()];
+    let mut leaf = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(entry_id) = json_string_field(entry, "id") else { continue };
+        let parent = json_string_field(entry, "parentId").and_then(|id| positions.get(id).copied());
+        let matches = ids.contains(&entry_id) && json_string_field(entry, "type") == Some("message");
+        includes_source[index] = matches || parent.is_some_and(|parent: usize| includes_source[parent]);
+        if includes_source[index] {
+            leaf = Some(index);
+        }
+        positions.insert(entry_id, index);
+    }
+    let mut branch = Vec::new();
+    while let Some(index) = leaf {
+        let entry = &entries[index];
+        leaf = json_string_field(entry, "parentId").and_then(|parent| positions.get(parent).copied()).filter(|parent| *parent < index);
+        if json_string_field(entry, "type") != Some("message") {
+            continue;
+        }
+        let message = &entry["message"];
+        let role = match json_string_field(message, "role") {
+            Some(role @ ("user" | "assistant")) => role,
+            _ => continue,
+        };
+        let id = json_string_field(entry, "id").unwrap_or_default();
+        let text = if let Some(text) = message["content"].as_str() {
+            text.to_string()
+        } else {
+            message["content"].as_array().into_iter().flatten()
+                .filter(|part| json_string_field(part, "type") == Some("text"))
+                .filter_map(|part| json_string_field(part, "text"))
+                .collect::<Vec<_>>().join("\n")
+        };
+        let is_source = ids.contains(&id);
+        if is_source || !text.trim().is_empty() {
+            branch.push(FactSourceMessage { id: id.to_string(), role: role.to_string(), text, is_source });
+        }
+    }
+    branch.reverse();
+    let anchor = branch.iter().position(|message| message.is_source)
+        .ok_or_else(|| "来源消息已不存在或无法定位".to_string())?;
+    Ok(branch.into_iter().enumerate().filter_map(|(index, message)| {
+        (message.is_source || (index >= anchor.saturating_sub(2) && index <= anchor + 3)).then_some(message)
+    }).collect())
 }
 
 #[tauri::command]
@@ -2537,6 +2631,29 @@ mod todo_tests {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+
+    #[test]
+    fn fact_source_locates_the_user_message_on_its_original_branch() {
+        let directory = std::env::temp_dir().join(format!("nova-fact-source-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("session.jsonl");
+        let entries = [
+            serde_json::json!({"type":"session","id":"session-a"}),
+            serde_json::json!({"type":"message","id":"root","parentId":null,"message":{"role":"assistant","content":"Before"}}),
+            serde_json::json!({"type":"message","id":"source","parentId":"root","message":{"role":"user","content":[{"type":"text","text":"Use two spaces."}]}}),
+            serde_json::json!({"type":"message","id":"reply","parentId":"source","message":{"role":"assistant","content":"Got it."}}),
+            serde_json::json!({"type":"message","id":"other","parentId":"root","message":{"role":"user","content":"Another branch."}}),
+        ];
+        std::fs::write(&path, entries.map(|entry| entry.to_string()).join("\n")).unwrap();
+        let fact = serde_json::json!({"source":{"sessionFile":path,"sessionId":"session-a","entryIds":["source"]}});
+        let result = read_fact_source(&fact);
+        std::fs::remove_dir_all(&directory).unwrap();
+        let result = result.unwrap();
+        assert_eq!(result.iter().map(|message| message.id.as_str()).collect::<Vec<_>>(), ["root", "source", "reply"]);
+        assert!(result[1].is_source);
+        assert_eq!(result[1].role, "user");
+        assert_eq!(result[1].text, "Use two spaces.");
+    }
 
     /// Shape written by nova's `FactStore` (`core/memory/fact-store.ts`).
     /// Project + transferable + universal facts, one pinned, one archived and

@@ -266,6 +266,7 @@ pub fn run() {
             commands::delete_user_memory,
             commands::set_user_memory_enabled,
             commands::get_fact_memory,
+            commands::get_fact_memory_source,
             commands::get_memory_suggestions,
             commands::update_fact_memory,
             commands::set_memory_retrieval_interval,

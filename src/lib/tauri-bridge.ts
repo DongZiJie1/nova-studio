@@ -433,10 +433,10 @@ export interface FactMemoryPatch {
   topics?: string[];
 }
 
-export type SuggestionAction = "create" | "append" | "update";
+export type SuggestionAction = "create" | "append" | "update" | "correct_fact" | "archive_fact";
 export type SuggestionStatus = "pending" | "accepted" | "rejected";
 
-/** One pending profile promotion suggestion from `suggestions.json`. */
+/** One pending memory suggestion from `suggestions.json`. */
 export interface MemorySuggestion {
   id: string;
   factIds: string[];
@@ -448,6 +448,12 @@ export interface MemorySuggestion {
   reason?: string;
   createdAt: string;
   status: SuggestionStatus;
+  correction?: {
+    sessionId: string;
+    userEntryId: string;
+    quote: string;
+    importance: 5;
+  };
 }
 
 /** Facts plus stats. Missing stores read as empty; Rust never creates them. */
@@ -455,7 +461,18 @@ export async function getFactMemory(): Promise<FactMemoryState> {
   return invoke<FactMemoryState>("get_fact_memory");
 }
 
-/** Pending promotion suggestions only, newest first. */
+export interface FactSourceMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  isSource: boolean;
+}
+
+export function getFactMemorySource(id: string): Promise<FactSourceMessage[]> {
+  return invoke("get_fact_memory_source", { id });
+}
+
+/** Pending memory suggestions only, newest first. */
 export async function getMemorySuggestions(): Promise<MemorySuggestion[]> {
   return invoke<MemorySuggestion[]>("get_memory_suggestions");
 }
