@@ -1,9 +1,10 @@
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import "./glacier-glass.css";
+import { GlassWalkersBackground } from "./GlassWalkersBackground";
 import { Background } from "./Background";
 import { resizeComposerTextarea } from "./composer-resize";
-import { useAgentStore, type AgentState, type AvailableModel } from "../../stores/agent-store";
+import { useAgentStore, agentStateFromInfo, type AgentState, type AvailableModel } from "../../stores/agent-store";
 import { useNotificationStore } from "../../stores/notification-store";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useUiStore } from "../../stores/ui-store";
@@ -45,6 +46,8 @@ import {
 import { common, createLowlight } from "lowlight";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
+import { DesktopPetSettings } from "../pet/DesktopPetSettings";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readFile, readTextFile } from "@tauri-apps/plugin-fs";
@@ -73,6 +76,7 @@ import { SearchSettings } from "../settings/SearchSettings";
 import { useTodoWarningCount } from "../todos/useTodoWarningCount";
 import { useScheduleCount } from "../schedules/useScheduleCount";
 import { TodoPage } from "../todos/TodoPage";
+import { AgentTeamsPage } from "../agents/AgentTeamsPage";
 import { SchedulePage } from "../schedules/SchedulePage";
 import { useScheduleStore } from "../../stores/schedule-store";
 import { StreamingText } from "../chat/StreamingText";
@@ -495,9 +499,10 @@ const ChatHistory = memo(function ChatHistory({
   onRevertFileChange,
   onReviewFileChange,
 }: ChatHistoryProps) {
-  const groups: Array<{ id: string; activities: AgentState["messages"]; message?: AgentState["messages"][number] }> = [];
+  const groups: Array<{ id: string; activities: AgentState["messages"]; turnStartedAt?: number; message?: AgentState["messages"][number] }> = [];
   let pending: AgentState["messages"] = [];
   let analysisId = "initial-analysis";
+  let turnStartedAt: number | undefined;
   for (const message of messages) {
     // Retrieved memories are context produced before the reply, so they belong in
     // the same collapsible analysis block as thinking and tool activity.
@@ -505,17 +510,18 @@ const ChatHistory = memo(function ChatHistory({
       pending.push(message);
     } else {
       if (pending.length) {
-        groups.push({ id: analysisId, activities: pending });
+        groups.push({ id: analysisId, activities: pending, turnStartedAt });
         pending = [];
       }
       groups.push({ id: message.id, activities: [], message });
       analysisId = `${message.id}-analysis`;
+      if (message.role === "user") turnStartedAt = message.timestamp;
     }
   }
   if (pending.length || liveTools.size || liveThinking || analyzing) {
-    groups.push({ id: analysisId, activities: pending });
+    groups.push({ id: analysisId, activities: pending, turnStartedAt });
   }
-  return groups.map(({ id, activities, message }, index) => message ? (
+  return groups.map(({ id, activities, message, turnStartedAt }, index) => message ? (
     <div
       key={message.id}
       id={message.role === "user" ? `conversation-turn-${message.id}` : undefined}
@@ -538,6 +544,7 @@ const ChatHistory = memo(function ChatHistory({
     <AnalysisGroup
       key={id}
       activities={activities}
+      turnStartedAt={turnStartedAt}
       tools={index === groups.length - 1 ? Array.from(liveTools.values()) : []}
       thinking={index === groups.length - 1 ? liveThinking : ""}
       running={index === groups.length - 1 && analyzing}
@@ -2012,6 +2019,7 @@ export function AppShell() {
   const worktreeEnabled = useSettingsStore((s) => s.worktreeEnabled);
   const theme = useUiStore((s) => s.theme);
   const isGlacierGlass = theme === "glacier-glass";
+  const isGlassWalkers = theme === "glass-walkers";
   const setTheme = useUiStore((s) => s.setTheme);
   const customBgUrl = useUiStore((s) => s.customBgUrl);
   const setCustomBgUrl = useUiStore((s) => s.setCustomBgUrl);
@@ -2080,6 +2088,7 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [todosOpen, setTodosOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const todoWarningCount = useTodoWarningCount();
   const todoWarningBadge = todoWarningCount > 0 ? (
     <span className="sidebar-todo-warning-badge" role="status" aria-label={`${todoWarningCount} 个逾期或临近截止待办`} title={`${todoWarningCount} 个未完成待办已逾期或将在 10 天内截止`}>
@@ -2137,8 +2146,7 @@ export function AppShell() {
    */
   const followLatestRef = useRef(false);
   const lastConversationScrollTopRef = useRef(0);
-  /** 上一帧的 scrollHeight，用来区分「用户上滚」和「内容变矮导致的 scrollTop 夹断」。 */
-  const lastConversationScrollHeightRef = useRef(0);
+  const lastConversationScrollRangeRef = useRef(0);
   const isComposingRef = useRef(false);
 
   const userHistory = useMemo(() => {
@@ -2651,48 +2659,60 @@ export function AppShell() {
   const showConversationMinimap =
     conversationPairs.length >= CONVERSATION_MINIMAP_PAIR_THRESHOLD;
 
+  const pauseConversationFollow = useCallback(() => {
+    followLatestRef.current = false;
+    isNearBottomRef.current = false;
+    scrollRef.current?.removeAttribute("data-follow-latest");
+  }, []);
+
   const handleConversationScroll = useCallback(() => {
     const container = scrollRef.current;
     if (!container) return;
-    const currentScrollTop = container.scrollTop;
-    const currentScrollHeight = container.scrollHeight;
-    // 内容变矮时浏览器会夹断 scrollTop，产生的 scroll 事件看起来像用户上滚。
-    // 如果这时把 isNearBottom 置 false，后续增高就不会再贴底，页面停在很上面。
-    // 因此：高度变化引起的 scrollTop 减小不算用户意图，只有高度不变的上滚才算。
-    const heightChanged = Math.abs(currentScrollHeight - lastConversationScrollHeightRef.current) > 1;
-    const isScrollingUp = currentScrollTop < lastConversationScrollTopRef.current - 0.5;
-    const distanceFromBottom = currentScrollHeight - currentScrollTop - container.clientHeight;
-    const isNearBottom = distanceFromBottom <= 48;
-    if (isNearBottom) {
+    const scrollTop = container.scrollTop;
+    const scrollRange = container.scrollHeight - container.clientHeight;
+    const isNearBottom = scrollRange - scrollTop <= 48;
+    const rangeChanged = Math.abs(scrollRange - lastConversationScrollRangeRef.current) > 1;
+    const movedUp = scrollTop < lastConversationScrollTopRef.current - 0.5;
+
+    if (!rangeChanged && movedUp && !isNearBottom) {
+      pauseConversationFollow();
+    } else if (isNearBottom && !movedUp) {
       isNearBottomRef.current = true;
-    } else if (isScrollingUp && !heightChanged) {
-      // 真正的用户上滚：立刻停止跟随流式输出。
-      isNearBottomRef.current = false;
+      container.setAttribute("data-follow-latest", "");
     }
-    lastConversationScrollTopRef.current = currentScrollTop;
-    lastConversationScrollHeightRef.current = currentScrollHeight;
-    setShowScrollToBottom(!isNearBottom && currentScrollHeight > container.clientHeight);
-  }, []);
+
+    lastConversationScrollTopRef.current = scrollTop;
+    lastConversationScrollRangeRef.current = scrollRange;
+    setShowScrollToBottom(!isNearBottom && scrollRange > 0);
+  }, [pauseConversationFollow]);
 
   const handleConversationWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.deltaY < 0) isNearBottomRef.current = false;
-  }, []);
+    if (event.deltaY >= 0) return;
+    // Scrolling within an expanded tool output or memory list can be contained there.
+    for (let target = event.target as HTMLElement | null; target && target !== event.currentTarget; target = target.parentElement) {
+      const style = window.getComputedStyle(target);
+      if (!/^(auto|scroll)$/.test(style.overflowY) || target.scrollHeight <= target.clientHeight) continue;
+      if (target.scrollTop > 0 || style.overscrollBehaviorY !== "auto") return;
+    }
+    pauseConversationFollow();
+  }, [pauseConversationFollow]);
 
   const scrollConversationToBottom = useCallback(() => {
     const container = scrollRef.current;
     if (!container) return;
     isNearBottomRef.current = true;
+    container.setAttribute("data-follow-latest", "");
     setShowScrollToBottom(false);
     container.scrollTop = container.scrollHeight;
     lastConversationScrollTopRef.current = container.scrollTop;
-    lastConversationScrollHeightRef.current = container.scrollHeight;
+    lastConversationScrollRangeRef.current = container.scrollHeight - container.clientHeight;
   }, []);
 
   useLayoutEffect(() => {
     followLatestRef.current = true;
     isNearBottomRef.current = true;
     lastConversationScrollTopRef.current = 0;
-    lastConversationScrollHeightRef.current = 0;
+    lastConversationScrollRangeRef.current = 0;
     setShowScrollToBottom(false);
     scrollConversationToBottom();
     // A session with no history must not keep the flag forever: after this
@@ -2729,19 +2749,10 @@ export function AppShell() {
     const container = scrollRef.current;
     const thread = conversationThreadRef.current;
     if (conversationView !== "chat" || settingsOpen || !container || !thread) return;
-    // Images, Markdown and viewport resizing can change height after the
-    // messages commit. Observe the content as well as the scroll viewport.
-    // 先在回调里同步重算「是否贴底」，避免内容变矮时 scroll 夹断事件
-    // 抢先把 isNearBottom 置 false（handleConversationScroll 已忽略高度变化，
-    // 这里再兜一层：变高后若仍接近底部则视为继续跟随）。
+    // Resize keeps an existing bottom lock. It cannot infer user intent
+    // from a scroll position clamped by a layout change.
     const observer = new ResizeObserver(() => {
-      const el = scrollRef.current;
-      if (!el) {
-        if (isNearBottomRef.current) scrollConversationToBottom();
-        return;
-      }
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (isNearBottomRef.current || distanceFromBottom <= 48) scrollConversationToBottom();
+      if (isNearBottomRef.current || followLatestRef.current) scrollConversationToBottom();
     });
     observer.observe(thread);
     observer.observe(container);
@@ -3272,7 +3283,7 @@ export function AppShell() {
     addUserMessage(info.id, prompt);
     await sendPrompt(info.id, prompt);
     setTodosOpen(false);
-    setSchedulesOpen(false);
+    setSchedulesOpen(false); setTeamsOpen(false);
     setConversationView("chat");
     return { agentId: info.id, sessionId: info.id };
   };
@@ -3359,7 +3370,7 @@ export function AppShell() {
 
   const handleSelectAgent = useCallback((agentId: string) => {
     setTodosOpen(false);
-    setSchedulesOpen(false);
+    setSchedulesOpen(false); setTeamsOpen(false);
     setSettingsOpen(false);
     setConversationView("chat");
     setActiveAgent(agentId);
@@ -3410,7 +3421,7 @@ export function AppShell() {
     setActiveAgent(null);
     setSettingsOpen(false);
     setTodosOpen(false);
-    setSchedulesOpen(false);
+    setSchedulesOpen(false); setTeamsOpen(false);
     setConversationView("chat");
   }, [setActiveAgent]);
 
@@ -3422,7 +3433,7 @@ export function AppShell() {
    */
   const openSettings = useCallback(() => {
     setTodosOpen(false);
-    setSchedulesOpen(false);
+    setSchedulesOpen(false); setTeamsOpen(false);
     setSettingsOpen(true);
     setSidebarCollapsed(false);
   }, []);
@@ -3452,7 +3463,8 @@ export function AppShell() {
   return (
     <div
       className={`relative h-screen w-screen overflow-hidden bg-bg-primary ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}${!settingsOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen ? " studio-root-dock-open" : ""}`}
-      data-custom-background={!isGlacierGlass && customBgUrl ? "true" : "false"}
+      data-app-theme={theme}
+      data-custom-background={!isGlacierGlass && !isGlassWalkers && customBgUrl ? "true" : "false"}
       style={{ "--conversation-sidebar-width": `${workbenchPanelWidth}px` } as CSSProperties}
     >
       <Background />
@@ -3583,8 +3595,9 @@ export function AppShell() {
                   >
                     <Plus size={20} />
                   </button>
-                  <button type="button" className={`sidebar-collapsed-action ${todosOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTodosOpen(true); }} aria-label="待办" aria-current={todosOpen ? "page" : undefined} data-tooltip="待办"><ListTodo size={19} />{todoWarningBadge}</button>
-                  <button type="button" className={`sidebar-collapsed-action ${schedulesOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); }} aria-label="定时任务" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="定时任务"><CalendarClock size={19} />{scheduleBadge}</button>
+                  <button type="button" className={`sidebar-collapsed-action ${todosOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTeamsOpen(false); setTodosOpen(true); }} aria-label="待办" aria-current={todosOpen ? "page" : undefined} data-tooltip="待办"><ListTodo size={19} />{todoWarningBadge}</button>
+                  <button type="button" className={`sidebar-collapsed-action ${schedulesOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); setTeamsOpen(false); }} aria-label="定时任务" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="定时任务"><CalendarClock size={19} />{scheduleBadge}</button>
+                  <button type="button" className={`sidebar-collapsed-action ${teamsOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }} aria-label="Agent Teams" aria-current={teamsOpen ? "page" : undefined} data-tooltip="Agent Teams"><Bot size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action" onClick={() => setSidebarCollapsed(false)} aria-label="查看工作区" data-tooltip="查看工作区"><FolderOpen size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action sidebar-collapsed-github" onClick={() => void openUrl("https://github.com/DongZiJie1/nova-agent")} aria-label="打开 Nova Agent GitHub" data-tooltip="Nova Agent GitHub"><GithubMark size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action sidebar-collapsed-settings" onClick={openSettings} aria-label="设置" data-tooltip="设置"><Settings size={19} /></button>
@@ -3673,7 +3686,7 @@ export function AppShell() {
                     type="button"
                     className={`sidebar-nav-row ${todosOpen ? "sidebar-nav-row-active" : ""}`}
                     aria-current={todosOpen ? "page" : undefined}
-                    onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTodosOpen(true); }}
+                    onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTeamsOpen(false); setTodosOpen(true); }}
                   >
                     <span className="sidebar-nav-icon">
                       <ListTodo size={15} />
@@ -3685,7 +3698,7 @@ export function AppShell() {
                     type="button"
                     className={`sidebar-nav-row sidebar-nav-row-child ${schedulesOpen ? "sidebar-nav-row-active" : ""}`}
                     aria-current={schedulesOpen ? "page" : undefined}
-                    onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); }}
+                    onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); setTeamsOpen(false); }}
                   >
                     <span className="sidebar-nav-icon">
                       <CalendarClock size={14} />
@@ -3693,6 +3706,7 @@ export function AppShell() {
                     <span className="sidebar-nav-label">定时任务</span>
                     {scheduleBadge}
                   </button>
+                  <button type="button" className={`sidebar-nav-row sidebar-nav-row-child ${teamsOpen ? "sidebar-nav-row-active" : ""}`} aria-current={teamsOpen ? "page" : undefined} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }}><span className="sidebar-nav-icon"><Bot size={14} /></span><span className="sidebar-nav-label">Agent Teams</span></button>
                 </nav>
               </header>
 
@@ -3837,10 +3851,21 @@ export function AppShell() {
         </aside>
 
         {/* Main */}
-        <main className={`studio-main ${hasMessages ? "studio-main-has-messages" : ""} ${todosOpen || schedulesOpen || settingsOpen ? "studio-main-glass-page" : ""} relative w-full flex flex-col overflow-hidden`}>
-          {isGlacierGlass && !hasMessages && !todosOpen && !schedulesOpen && !settingsOpen && (
+        <main className={`studio-main ${hasMessages ? "studio-main-has-messages" : ""} ${todosOpen || schedulesOpen || teamsOpen || settingsOpen ? "studio-main-glass-page" : ""} relative w-full flex flex-col overflow-hidden`}>
+          {isGlassWalkers && (
+            <GlassWalkersBackground active={!hasMessages && !(conversationView === "trajectory" && activeAgent) && !todosOpen && !schedulesOpen && !teamsOpen && !settingsOpen} />
+          )}
+          {isGlacierGlass && !hasMessages && !todosOpen && !schedulesOpen && !teamsOpen && !settingsOpen && (
             <div className="glacier-glass-scene" aria-hidden="true" />
           )}
+          {teamsOpen && <AgentTeamsPage projects={Array.from(rootsByProject.keys()).map((path) => ({ path, name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path }))} onOpenSession={handleSelectAgent} onStarted={async (info, prompt, name) => {
+            addAgent({ ...agentStateFromInfo(info), name });
+            addUserMessage(info.id, prompt);
+            await setToolPermissionMode(info.id, defaultToolPermissionMode);
+            await setSessionName(info.id, name);
+            await sendPrompt(info.id, prompt);
+            handleSelectAgent(info.id);
+          }} />}
           {todosOpen && <TodoPage projects={Array.from(rootsByProject.keys()).map((path) => ({ path, name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path }))} onRunTodo={handleRunTodo} onOpenSession={(todo) => { if (todo.agentId) handleSelectAgent(todo.agentId); }} />}
           {schedulesOpen && (
             <SchedulePage
@@ -3888,14 +3913,24 @@ export function AppShell() {
                       >
                         <span>冰川玻璃</span>
                       </button>
+                      <button
+                        type="button"
+                        className={`theme-switcher-option ${isGlassWalkers ? "theme-switcher-option-active" : ""}`}
+                        onClick={() => setTheme("glass-walkers")}
+                        aria-pressed={isGlassWalkers}
+                      >
+                        <span>玻璃漫步</span>
+                      </button>
                     </div>
                   </div>
 
-                  {isGlacierGlass ? (
+                  {isTauri() && <DesktopPetSettings />}
+
+                  {isGlacierGlass || isGlassWalkers ? (
                     <div className="settings-card">
                       <div className="settings-card-copy">
                         <h2>桌面背景</h2>
-                        <p>冰川玻璃使用内置背景。切回明亮或暗黑即可恢复已保存的壁纸。</p>
+                        <p>{isGlassWalkers ? "玻璃漫步" : "冰川玻璃"}使用内置背景。切回明亮或暗黑即可恢复已保存的壁纸。</p>
                       </div>
                     </div>
                   ) : <div className="settings-card settings-background-card">
@@ -4316,9 +4351,10 @@ export function AppShell() {
                   className="conversation-minimap-step"
                   aria-label={`跳转到第 ${index + 1} 轮对话`}
                   onClick={() => {
-                    document
-                      .getElementById(`conversation-turn-${pair.userMessageId}`)
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    const target = document.getElementById(`conversation-turn-${pair.userMessageId}`);
+                    if (!target) return;
+                    pauseConversationFollow();
+                    target.scrollIntoView({ behavior: "instant", block: "start" });
                   }}
                 >
                   <span className="conversation-minimap-tick" />
@@ -4380,6 +4416,7 @@ export function AppShell() {
               <div
                 className={`nova-input${isDragOver ? " nova-input-dragover" : ""}`}
               >
+                <img className="nova-input-lulu" src="/images/composer-lulu.webp" alt="" draggable={false} />
                 {/* Attachment previews */}
                 {pendingAttachments.length > 0 && (() => {
                   const MAX_VISIBLE = 6; // ~2 rows of 3

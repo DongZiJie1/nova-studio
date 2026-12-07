@@ -12,6 +12,7 @@ import {
   FileText,
   Database,
   FolderSearch,
+  Globe,
   FolderKanban,
   ListTodo,
   Loader2,
@@ -33,6 +34,9 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   edit: PenLine,
   write: FilePlus2,
   grep: Search,
+  find: FolderSearch,
+  web_search: Search,
+  fetch_url: Globe,
   glob: FolderSearch,
   ls: FolderSearch,
   nova_data: Database,
@@ -42,7 +46,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   ask_user_question: MessageCircleQuestion,
 };
 
-function toolIcon(name: string): LucideIcon {
+export function toolIcon(name: string): LucideIcon {
   return TOOL_ICONS[name] ?? Wrench;
 }
 
@@ -57,7 +61,7 @@ function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function toolSummary(name: string, args: unknown): string {
+export function toolSummary(name: string, args: unknown): string {
   if (!args || typeof args !== "object") return typeof args === "string" ? args : "";
   const values = args as Record<string, unknown>;
   const pick = (...keys: string[]) => {
@@ -98,6 +102,8 @@ function toolSummary(name: string, args: unknown): string {
       return pick("file_path", "path");
     case "grep":
       return [pick("pattern", "query"), pick("path")].filter(Boolean).join(" in ");
+    case "fetch_url":
+      return pick("url");
     case "glob":
       return pick("pattern", "glob");
     default:
@@ -347,7 +353,7 @@ function TodoToolDetail({ args, result }: { args?: unknown; result?: unknown }) 
   );
 }
 
-function ToolDetail({ name, args, result }: { name: string; args?: unknown; result?: unknown }) {
+export function ToolDetail({ name, args, result }: { name: string; args?: unknown; result?: unknown }) {
   const normalizedName = name.toLowerCase();
 
   if (normalizedName === "nova_data") return <NovaDataDetail args={args} result={result} />;
