@@ -3756,6 +3756,11 @@ body {
     rgba(38, 47, 64, 0.57);
 }
 
+/* While following the latest reply, scroll only under the app's bottom lock. */
+.conversation-scroll-chat[data-follow-latest] {
+  overflow-anchor: none;
+}
+
 .conversation-thread .md-body table {
   display: block;
   width: max-content;
@@ -17198,8 +17203,9 @@ body {
 
 .msg-row.analysis-group {
   display: block;
+  animation: none;
   min-width: 0;
-  padding: 14px 16px 10px;
+  padding: 10px 16px;
   border: 1px solid var(--color-border-glass);
   border-radius: 16px;
   background: var(--surface-raised, var(--color-bg-primary));
@@ -17209,11 +17215,18 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 7px;
+  min-height: 26px;
+  cursor: pointer;
+  list-style: none;
   color: var(--color-text-primary);
   font-size: 14px;
   font-weight: 600;
 }
+.analysis-group-header::-webkit-details-marker { display: none; }
+.analysis-group-header:focus-visible { outline: 2px solid var(--color-accent-start); border-radius: 4px; }
+.analysis-group[open] > .analysis-group-header { margin-bottom: 7px; }
+.analysis-group[open] > .analysis-group-header .analysis-group-chevron { transform: rotate(90deg); }
+.analysis-group-header .analysis-step-status { margin-left: 0; font-weight: 400; }
 .analysis-group-header svg, .analysis-group-count { color: var(--color-text-muted); }
 .analysis-group-count { margin-left: auto; font-size: 12px; font-weight: 400; }
 
@@ -17240,10 +17253,17 @@ body {
   border: 1px solid var(--surface-raised, var(--color-bg-primary));
   border-radius: 50%;
   background: #85c7f8;
+  transition: background-color 180ms ease-out, box-shadow 180ms ease-out;
   pointer-events: none;
 }
-.analysis-step:last-child::after,
-.analysis-step[aria-current="step"]::after { background: #087bd8; }
+.analysis-step:last-child::after { background: #087bd8; }
+.analysis-step[aria-current="step"]::after {
+  background: #087bd8;
+  box-shadow: 0 0 0 3px rgb(8 123 216 / 15%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .analysis-step::after { transition: none; }
+}
 
 .analysis-step-row {
   display: flex;
@@ -17282,14 +17302,57 @@ summary.analysis-step-row:focus-visible {
   color: var(--color-text-muted);
   font-size: 12px;
 }
-.analysis-step-subtitle { flex: 0 1 auto; }
-.analysis-step-status, .analysis-step-time { flex: 0 0 auto; margin-left: auto; }
-.analysis-step-status { display: inline-flex; align-items: center; gap: 4px; }
-.analysis-step-status + .analysis-step-time { margin-left: 0; }
+.analysis-step-label { flex: 0 0 auto; max-width: 45%; }
+.analysis-step-subtitle { flex: 1 1 auto; }
+.analysis-step-meta {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-width: 3em;
+  margin-left: auto;
+  white-space: nowrap;
+}
 .analysis-step-time { font-variant-numeric: tabular-nums; }
 .analysis-step-chevron { flex: 0 0 auto; color: var(--color-text-muted); }
+.analysis-step-chevron[data-visible="false"] { visibility: hidden; }
 .analysis-step details[open] .analysis-step-chevron { transform: rotate(90deg); }
-.analysis-step-detail { min-width: 0; padding-bottom: 8px; }
+.analysis-step-detail {
+  --memory-text: var(--color-text-secondary);
+  --memory-muted: var(--color-text-muted);
+  --memory-line: var(--color-border-glass);
+  min-width: 0;
+  margin: 0 0 8px 34px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-glass);
+  border-radius: 8px;
+  background: var(--color-bg-glass);
+  color: var(--color-text-secondary);
+}
+.analysis-step-detail > .activity-detail {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.analysis-step-detail .bash-command,
+.analysis-step-detail .read-detail-header {
+  padding: 0 0 8px;
+  border-color: var(--color-border-glass);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.analysis-step-detail .bash-output,
+.analysis-step-detail .read-detail-content {
+  padding: 8px 0 0;
+  color: var(--color-text-secondary);
+}
+.analysis-step-detail .thinking-message .md-body { font-size: 12px; }
+.analysis-step-detail .memory-retrieval-list li:first-child { border-top: 0; }
+.analysis-step-detail .memory-retrieval-list li { padding: 8px 0; }
+.analysis-step-detail .memory-retrieval-list li:last-child { padding-bottom: 4px; }
 
 /* Explain icon-only memory actions on hover and keyboard focus. */
 .fact-memory-action { position: relative; display: inline-flex; }

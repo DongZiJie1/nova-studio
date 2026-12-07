@@ -2146,8 +2146,7 @@ export function AppShell() {
    */
   const followLatestRef = useRef(false);
   const lastConversationScrollTopRef = useRef(0);
-  /** 上一帧的 scrollHeight，用来区分「用户上滚」和「内容变矮导致的 scrollTop 夹断」。 */
-  const lastConversationScrollHeightRef = useRef(0);
+  const lastConversationScrollRangeRef = useRef(0);
   const isComposingRef = useRef(false);
 
   const userHistory = useMemo(() => {
@@ -2660,48 +2659,60 @@ export function AppShell() {
   const showConversationMinimap =
     conversationPairs.length >= CONVERSATION_MINIMAP_PAIR_THRESHOLD;
 
+  const pauseConversationFollow = useCallback(() => {
+    followLatestRef.current = false;
+    isNearBottomRef.current = false;
+    scrollRef.current?.removeAttribute("data-follow-latest");
+  }, []);
+
   const handleConversationScroll = useCallback(() => {
     const container = scrollRef.current;
     if (!container) return;
-    const currentScrollTop = container.scrollTop;
-    const currentScrollHeight = container.scrollHeight;
-    // 内容变矮时浏览器会夹断 scrollTop，产生的 scroll 事件看起来像用户上滚。
-    // 如果这时把 isNearBottom 置 false，后续增高就不会再贴底，页面停在很上面。
-    // 因此：高度变化引起的 scrollTop 减小不算用户意图，只有高度不变的上滚才算。
-    const heightChanged = Math.abs(currentScrollHeight - lastConversationScrollHeightRef.current) > 1;
-    const isScrollingUp = currentScrollTop < lastConversationScrollTopRef.current - 0.5;
-    const distanceFromBottom = currentScrollHeight - currentScrollTop - container.clientHeight;
-    const isNearBottom = distanceFromBottom <= 48;
-    if (isNearBottom) {
+    const scrollTop = container.scrollTop;
+    const scrollRange = container.scrollHeight - container.clientHeight;
+    const isNearBottom = scrollRange - scrollTop <= 48;
+    const rangeChanged = Math.abs(scrollRange - lastConversationScrollRangeRef.current) > 1;
+    const movedUp = scrollTop < lastConversationScrollTopRef.current - 0.5;
+
+    if (!rangeChanged && movedUp && !isNearBottom) {
+      pauseConversationFollow();
+    } else if (isNearBottom && !movedUp) {
       isNearBottomRef.current = true;
-    } else if (isScrollingUp && !heightChanged) {
-      // 真正的用户上滚：立刻停止跟随流式输出。
-      isNearBottomRef.current = false;
+      container.setAttribute("data-follow-latest", "");
     }
-    lastConversationScrollTopRef.current = currentScrollTop;
-    lastConversationScrollHeightRef.current = currentScrollHeight;
-    setShowScrollToBottom(!isNearBottom && currentScrollHeight > container.clientHeight);
-  }, []);
+
+    lastConversationScrollTopRef.current = scrollTop;
+    lastConversationScrollRangeRef.current = scrollRange;
+    setShowScrollToBottom(!isNearBottom && scrollRange > 0);
+  }, [pauseConversationFollow]);
 
   const handleConversationWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.deltaY < 0) isNearBottomRef.current = false;
-  }, []);
+    if (event.deltaY >= 0) return;
+    // Scrolling within an expanded tool output or memory list can be contained there.
+    for (let target = event.target as HTMLElement | null; target && target !== event.currentTarget; target = target.parentElement) {
+      const style = window.getComputedStyle(target);
+      if (!/^(auto|scroll)$/.test(style.overflowY) || target.scrollHeight <= target.clientHeight) continue;
+      if (target.scrollTop > 0 || style.overscrollBehaviorY !== "auto") return;
+    }
+    pauseConversationFollow();
+  }, [pauseConversationFollow]);
 
   const scrollConversationToBottom = useCallback(() => {
     const container = scrollRef.current;
     if (!container) return;
     isNearBottomRef.current = true;
+    container.setAttribute("data-follow-latest", "");
     setShowScrollToBottom(false);
     container.scrollTop = container.scrollHeight;
     lastConversationScrollTopRef.current = container.scrollTop;
-    lastConversationScrollHeightRef.current = container.scrollHeight;
+    lastConversationScrollRangeRef.current = container.scrollHeight - container.clientHeight;
   }, []);
 
   useLayoutEffect(() => {
     followLatestRef.current = true;
     isNearBottomRef.current = true;
     lastConversationScrollTopRef.current = 0;
-    lastConversationScrollHeightRef.current = 0;
+    lastConversationScrollRangeRef.current = 0;
     setShowScrollToBottom(false);
     scrollConversationToBottom();
     // A session with no history must not keep the flag forever: after this
@@ -2738,19 +2749,10 @@ export function AppShell() {
     const container = scrollRef.current;
     const thread = conversationThreadRef.current;
     if (conversationView !== "chat" || settingsOpen || !container || !thread) return;
-    // Images, Markdown and viewport resizing can change height after the
-    // messages commit. Observe the content as well as the scroll viewport.
-    // 先在回调里同步重算「是否贴底」，避免内容变矮时 scroll 夹断事件
-    // 抢先把 isNearBottom 置 false（handleConversationScroll 已忽略高度变化，
-    // 这里再兜一层：变高后若仍接近底部则视为继续跟随）。
+    // Resize keeps an existing bottom lock. It cannot infer user intent
+    // from a scroll position clamped by a layout change.
     const observer = new ResizeObserver(() => {
-      const el = scrollRef.current;
-      if (!el) {
-        if (isNearBottomRef.current) scrollConversationToBottom();
-        return;
-      }
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (isNearBottomRef.current || distanceFromBottom <= 48) scrollConversationToBottom();
+      if (isNearBottomRef.current || followLatestRef.current) scrollConversationToBottom();
     });
     observer.observe(thread);
     observer.observe(container);
@@ -4349,9 +4351,10 @@ export function AppShell() {
                   className="conversation-minimap-step"
                   aria-label={`跳转到第 ${index + 1} 轮对话`}
                   onClick={() => {
-                    document
-                      .getElementById(`conversation-turn-${pair.userMessageId}`)
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    const target = document.getElementById(`conversation-turn-${pair.userMessageId}`);
+                    if (!target) return;
+                    pauseConversationFollow();
+                    target.scrollIntoView({ behavior: "instant", block: "start" });
                   }}
                 >
                   <span className="conversation-minimap-tick" />

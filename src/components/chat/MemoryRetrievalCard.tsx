@@ -1,6 +1,23 @@
 import { useId, useMemo, useState } from "react";
 import { Brain, ChevronRight } from "lucide-react";
-import { parseRetrievedFacts } from "../../lib/memory-retrieval.ts";
+import { parseRetrievedFacts, type RetrievedFact } from "../../lib/memory-retrieval.ts";
+
+export function MemoryRetrievalContent({ facts, content }: { facts: RetrievedFact[]; content: string }) {
+  if (!facts.length) return <pre className="memory-retrieval-raw">{content}</pre>;
+
+  return (
+    <ol className="memory-retrieval-list" tabIndex={0} aria-label="检索到的相关记忆">
+      {facts.map((fact, index) => (
+        <li key={fact.id}>
+          <span className="memory-retrieval-number" title={fact.id}>
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          <p className="memory-retrieval-text">{fact.text}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 /** Retrieved context stays available for inspection without overwhelming the conversation. */
 export function MemoryRetrievalCard({ content }: { content: string }) {
@@ -30,27 +47,12 @@ export function MemoryRetrievalCard({ content }: { content: string }) {
       </button>
       <div id={panelId} hidden={!open} className="memory-retrieval-details">
         <p className="memory-retrieval-hint">从长期记忆中检索，与当前对话相关</p>
-        {facts.length > 0 ? (
-          <>
-            <ol className="memory-retrieval-list" tabIndex={0} aria-label="检索到的相关记忆">
-              {visibleFacts.map((fact, index) => (
-                <li key={fact.id}>
-                  <span className="memory-retrieval-number" title={fact.id}>
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <p className="memory-retrieval-text">{fact.text}</p>
-                </li>
-              ))}
-            </ol>
-            {facts.length > 3 && (
-              <button type="button" className="memory-retrieval-more" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
-                {showAll ? "仅显示前 3 条" : `查看其余 ${facts.length - 3} 条记忆`}
-                <ChevronRight size={12} aria-hidden="true" />
-              </button>
-            )}
-          </>
-        ) : (
-          <pre className="memory-retrieval-raw">{content}</pre>
+        <MemoryRetrievalContent facts={visibleFacts} content={content} />
+        {facts.length > 3 && (
+          <button type="button" className="memory-retrieval-more" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
+            {showAll ? "仅显示前 3 条" : `查看其余 ${facts.length - 3} 条记忆`}
+            <ChevronRight size={12} aria-hidden="true" />
+          </button>
         )}
       </div>
     </div>
