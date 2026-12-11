@@ -3191,7 +3191,7 @@ export function AppShell() {
       const estTurnInput = Math.round(baseCtxTokens + finalMessage.length / 4);
       useAgentStore.setState((s) => ({
         agents: s.agents.map((a) =>
-          a.id === agentId
+          a.id === agentId && activeAgent?.status !== "streaming"
             ? {
                 ...a,
                 liveUsage: { input: estTurnInput, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -4862,8 +4862,7 @@ export function AppShell() {
                         </div>
                       )}
                     </div>
-                    {/* Abort button (visible during streaming) */}
-                    {activeAgent?.status === "streaming" ? (
+                    {activeAgent?.status === "streaming" && (
                       <button
                         type="button"
                         className="input-action-button input-abort-button"
@@ -4872,13 +4871,14 @@ export function AppShell() {
                       >
                         <Square size={13} />
                       </button>
-                    ) : (
+                    )}
+                    {(activeAgent?.status !== "streaming" || input.trim() || isSending) && (
                       <button
                         type="button"
                         className="input-action-button input-send-button"
                         onClick={handleSubmit}
                         disabled={!input.trim() || isSending}
-                        aria-label="发送消息"
+                        aria-label={activeAgent?.status === "streaming" ? "发送插话" : "发送消息"}
                       >
                         {isSending ? (
                           <LoaderCircle size={16} className="tool-spin" />
