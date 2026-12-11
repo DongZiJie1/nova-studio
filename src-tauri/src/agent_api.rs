@@ -1,4 +1,4 @@
-use crate::agent_manager::AgentManager;
+use crate::agent_manager::{AgentManager, PERSONAL_AGENT_ID};
 use crate::rpc_types::{
     AgentInfo, CollaborationContext, FileReference, ImageContent, SpawnRequest,
 };
@@ -53,6 +53,7 @@ pub struct TaskRegistry {
     state_path: Arc<RwLock<Option<std::path::PathBuf>>>,
     persistence_lock: Arc<Mutex<()>>,
     mutation_lock: Arc<Mutex<()>>,
+    worker_assignment: Arc<Mutex<()>>,
     task_slots: Arc<Semaphore>,
     queue_slots: Arc<Semaphore>,
 }
@@ -65,6 +66,7 @@ impl Default for TaskRegistry {
             state_path: Arc::new(RwLock::new(None)),
             persistence_lock: Arc::new(Mutex::new(())),
             mutation_lock: Arc::new(Mutex::new(())),
+            worker_assignment: Arc::new(Mutex::new(())),
             task_slots: Arc::new(Semaphore::new(MAX_GLOBAL_RUNNING_TASKS)),
             queue_slots: Arc::new(Semaphore::new(MAX_QUEUED_TASKS)),
         }
@@ -363,6 +365,36 @@ struct AskResponse {
     reply: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkerRole {
+    Coding,
+    Research,
+    Memory,
+    #[default]
+    General,
+}
+
+impl WorkerRole {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Coding => "Coding Worker",
+            Self::Research => "Research Worker",
+            Self::Memory => "Memory Worker",
+            Self::General => "General Worker",
+        }
+    }
+
+    fn instruction(self) -> &'static str {
+        match self {
+            Self::Coding => "Implement the requested code changes and report verification evidence.",
+            Self::Research => "Investigate the question and cite evidence, sources, and uncertainty.",
+            Self::Memory => "Review relevant memory and distinguish durable user preferences from temporary task details.",
+            Self::General => "Complete this standalone assignment and report the result and any blockers.",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct DelegateBody {
     task: String,
@@ -370,6 +402,10 @@ struct DelegateBody {
     batch_id: String,
     #[serde(default)]
     agent_id: Option<String>,
+    #[serde(default)]
+    continue_task_id: Option<String>,
+    #[serde(default)]
+    worker_role: Option<WorkerRole>,
     cwd: String,
     #[serde(default)]
     model: Option<String>,
@@ -451,6 +487,8 @@ struct TaskQuery {
     status: Option<String>,
     agent_id: Option<String>,
     parent_agent_id: Option<String>,
+    search: Option<String>,
+    limit: Option<usize>,
 }
 
 /// Query delegated tasks with optional batch/status/agent filters. Powers
@@ -474,7 +512,8 @@ async fn list_tasks(
             )?,
         ),
     };
-    let tasks = state
+    let search = query.search.as_deref().unwrap_or_default().trim().to_lowercase();
+    let mut tasks = state
         .tasks
         .read()
         .await
@@ -493,9 +532,17 @@ async fn list_tasks(
                     .parent_agent_id
                     .as_ref()
                     .is_none_or(|parent_id| &task.parent_agent_id == parent_id)
+                && (search.is_empty()
+                    || task.task_id == search
+                    || task.delegated_task.to_lowercase().contains(&search)
+                    || task.summary.to_lowercase().contains(&search))
         })
         .cloned()
         .collect::<Vec<_>>();
+    if let Some(limit) = query.limit {
+        tasks.sort_by(|left, right| right.created_at.cmp(&left.created_at).then_with(|| left.task_id.cmp(&right.task_id)));
+        tasks.truncate(limit.clamp(1, 50));
+    }
     Ok(Json(TaskSnapshot {
         tasks,
         batches: Vec::new(),
@@ -1520,7 +1567,60 @@ async fn delegate_task(
         }
     }
 
-    let (agent_id, created_agent) = if let Some(agent_id) = body.agent_id {
+    let personal_worker = (source_agent_id == PERSONAL_AGENT_ID && body.agent_id.is_none() && body.continue_task_id.is_none())
+        .then(|| body.worker_role.unwrap_or_default());
+    let _assignment = if personal_worker.is_some() || body.agent_id.is_some() || body.continue_task_id.is_some() {
+        Some(state.registry.worker_assignment.lock().await)
+    } else {
+        None
+    };
+    let (agent_id, created_agent) = if let Some(previous_id) = &body.continue_task_id {
+        if body.agent_id.is_some() {
+            return Err(api_error(StatusCode::BAD_REQUEST, "conflicting_target", "Choose a previous task or an agent, not both", Some(request_id)));
+        }
+        let (previous, active) = {
+            let tasks = state.tasks.read().await;
+            let previous = tasks.get(previous_id).filter(|task| task.parent_agent_id == source_agent_id).cloned()
+                .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "task_not_found", "Previous task not found for this Agent", Some(request_id.clone())))?;
+            let active = tasks.values().find(|task| task.agent_id == previous.agent_id && !task.status.is_terminal()).cloned();
+            (previous, active)
+        };
+        if body.visited_agent_ids.contains(&previous.agent_id) || previous.agent_id == source_agent_id {
+            return Err(api_error(StatusCode::CONFLICT, "cycle_detected", "Agent request cycle blocked", Some(request_id)));
+        }
+        if let Some(active) = active {
+            if active.parent_agent_id != source_agent_id {
+                return Err(api_error(StatusCode::CONFLICT, "worker_busy", "The Worker is busy with another assignment", Some(request_id)));
+            }
+            let added_to_queued_task = {
+                let mut tasks = state.tasks.write().await;
+                if let Some(task) = tasks.get_mut(&active.task_id).filter(|task| task.status == TaskStatus::Queued) {
+                    task.delegated_task.push_str("\n\n[User follow-up received before execution]\n");
+                    task.delegated_task.push_str(&body.task);
+                    task.last_activity_at = chrono::Utc::now().to_rfc3339();
+                    true
+                } else {
+                    false
+                }
+            };
+            if added_to_queued_task {
+                state.registry.persist().await;
+            } else {
+                state.manager.steer_running(&active.agent_id, body.task).await
+                    .map_err(|error| api_error(StatusCode::CONFLICT, "follow_up_not_delivered", error, Some(request_id)))?;
+            }
+            return Ok(Json(DelegateResponse {
+                task_id: active.task_id,
+                batch_id: active.batch_id,
+                agent_id: active.agent_id,
+                created_agent: false,
+                status: "interjection_queued".into(),
+            }));
+        }
+        state.manager.resume_worker(&previous.agent_id, &source_agent_id).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, "worker_unavailable", error, Some(request_id.clone())))?;
+        (previous.agent_id, false)
+    } else if let Some(agent_id) = body.agent_id {
         if body
             .visited_agent_ids
             .iter()
@@ -1541,6 +1641,9 @@ async fn delegate_task(
                 Some(request_id.clone()),
             )
         })?;
+        if state.tasks.read().await.values().any(|task| task.agent_id == agent_id && !task.status.is_terminal()) {
+            return Err(api_error(StatusCode::CONFLICT, "worker_busy", "The Worker already has an active task", Some(request_id)));
+        }
         (agent_id, false)
     } else {
         let info = state
@@ -1553,7 +1656,7 @@ async fn delegate_task(
                     .then_some(body.source_agent_id.clone()),
                 model: body.model,
                 provider: body.provider,
-                args: None,
+                args: personal_worker.map(|role| vec!["--studio-worker".into(), role.name().into()]),
                 depth: body.depth,
             })
             .await
@@ -1590,6 +1693,13 @@ async fn delegate_task(
         ));
     }
 
+    let delegated_task = if let Some(previous_id) = &body.continue_task_id {
+        format!("Follow-up to task {previous_id} in this Worker session. Use the earlier work as context and verify the current workspace state before making changes.\n\n{}", body.task)
+    } else if let Some(role) = personal_worker {
+        format!("Role: {}. {}\n\n{}", role.name(), role.instruction(), body.task)
+    } else {
+        body.task.clone()
+    };
     let task_id = format!("task-{}", uuid::Uuid::new_v4());
     let now = chrono::Utc::now().to_rfc3339();
     let task = AgentTask {
@@ -1598,7 +1708,7 @@ async fn delegate_task(
         agent_id: agent_id.clone(),
         status: TaskStatus::Queued,
         parent_agent_id: source_agent_id.clone(),
-        delegated_task: body.task.clone(),
+        delegated_task: delegated_task.clone(),
         created_at: now.clone(),
         started_at: None,
         completed_at: None,
@@ -1676,7 +1786,7 @@ async fn delegate_task(
     let background_task_id = task_id.clone();
     let background_agent_id = agent_id.clone();
     let parent_agent_id = source_agent_id.clone();
-    let delegated_task = body.task.clone();
+
     let mut visited_agent_ids = body.visited_agent_ids;
     if !visited_agent_ids.iter().any(|visited| visited == &agent_id) {
         visited_agent_ids.push(agent_id.clone());
@@ -1736,6 +1846,12 @@ async fn delegate_task(
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         drop(_queue_permit);
+        let delegated_task = tasks
+            .read()
+            .await
+            .get(&background_task_id)
+            .map(|task| task.delegated_task.clone())
+            .unwrap_or(delegated_task);
         execute_delegated_task(
             manager,
             tasks,
@@ -1760,7 +1876,7 @@ async fn delegate_task(
         batch_id,
         agent_id,
         created_agent,
-        status: "queued".to_string(),
+            status: "queued".to_string(),
     }))
 }
 
@@ -2234,37 +2350,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delegate_returns_a_task_then_wait_collects_its_result() {
-        let manager = Arc::new(AgentManager::new(
-            format!("{}/test-fixtures/mock-cli.sh", env!("CARGO_MANIFEST_DIR")),
-            std::env::temp_dir().join(format!("nova-studio-{}.json", uuid::Uuid::new_v4())),
-        ));
-        let parent = manager
-            .spawn(SpawnRequest {
-                worktree_enabled: false,
-                cwd: "/tmp".to_string(),
-                parent_agent_id: None,
-                model: None,
-                provider: None,
-                args: None,
-                depth: 0,
-            })
-            .await
-            .unwrap();
-        let agent = manager
-            .spawn(SpawnRequest {
-                worktree_enabled: false,
-                cwd: "/tmp".to_string(),
-                parent_agent_id: Some(parent.id.clone()),
-                model: None,
-                provider: None,
-                args: None,
-                depth: 1,
-            })
-            .await
-            .unwrap();
+    async fn delegate_completes_and_follow_up_reopens_the_same_worker_after_restart() {
+        let cli_path = format!("{}/test-fixtures/mock-cli.sh", env!("CARGO_MANIFEST_DIR"));
+        let directory = std::env::temp_dir().join(format!("nova-worker-{}", uuid::Uuid::new_v4()));
+        let agent_path = directory.join("agents.json");
+        let task_path = directory.join("tasks.json");
+        let manager = Arc::new(AgentManager::new(cli_path.clone(), agent_path.clone()));
+        manager.restore().await.unwrap();
+        let parent = manager.activate("agent-mock-parent").await.unwrap();
+        let agent = manager.activate("agent-mock-child").await.unwrap();
         let mut events = manager.subscribe_global();
-        let app = build_router(test_state(manager.clone()));
+        let state = test_state(manager.clone());
+        state.registry.set_state_path(task_path.clone()).await;
+        let task_slots = state.task_slots.clone();
+        let hold_workers = task_slots.acquire_many_owned(MAX_GLOBAL_RUNNING_TASKS as u32).await.unwrap();
+        let tasks = state.tasks.clone();
+        let app = build_router(state);
         let delegate_body = serde_json::json!({
             "task": "background work",
             "agent_id": agent.id,
@@ -2337,12 +2438,36 @@ mod tests {
             waited
                 .pointer("/tasks/0/summary")
                 .and_then(|value| value.as_str()),
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/tasks/delegate")
+                    .header("content-type", "application/json")
+                    .header("x-nova-token", manager.hub_token.as_str())
+                    .body(Body::from(serde_json::json!({
+                        "task": "Check the edge case too",
+                        "continue_task_id": task_id,
+                        "cwd": "/tmp",
+                        "source_agent_id": parent.id,
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(tasks.read().await.len(), 1);
+        assert!(tasks.read().await[task_id].delegated_task.ends_with("Check the edge case too"));
+        drop(hold_workers);
+
             Some("mock summary")
         );
         let result_event = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let (event_agent_id, event) = events.recv().await.unwrap();
                 if event_agent_id == parent.id
+            .clone()
                     && event.get("type").and_then(serde_json::Value::as_str)
                         == Some("agent_task_result")
                 {
@@ -2394,8 +2519,65 @@ mod tests {
             .unwrap();
         let grandchild = manager
             .spawn(SpawnRequest {
+        manager.shutdown().await.unwrap();
+        drop(app);
+        let manager = Arc::new(AgentManager::new(cli_path, agent_path));
+        manager.restore().await.unwrap();
+        manager.activate(&parent.id).await.unwrap();
+        let restored = test_state(manager.clone());
+        restored.registry.set_state_path(task_path).await;
+        restored.registry.restore().await.unwrap();
+        let app = build_router(restored);
+        let follow_up = serde_json::json!({
+            "task": "Check the previous result again",
+            "continue_task_id": task_id,
+            "cwd": "/tmp",
+            "source_agent_id": parent.id,
+            "visited_agent_ids": [parent.id],
+        });
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/tasks/delegate")
+                    .header("content-type", "application/json")
+                    .header("x-nova-token", manager.hub_token.as_str())
+                    .body(Body::from(follow_up.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let resumed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, StatusCode::OK, "{resumed}");
+        assert_eq!(resumed["agent_id"], agent.id);
+        assert_eq!(resumed["created_agent"], false);
+        let resumed_id = resumed["task_id"].as_str().unwrap();
+        assert_ne!(resumed_id, task_id);
+        assert_eq!(manager.get_info(&agent.id).await.unwrap().session_id, agent.session_id);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/tasks/wait")
+                    .header("content-type", "application/json")
+                    .header("x-nova-token", manager.hub_token.as_str())
+                    .body(Body::from(serde_json::json!({
+                        "task_ids": [resumed_id], "wait_for": "all", "timeout_secs": 15
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let completed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(completed.pointer("/tasks/0/status").and_then(|value| value.as_str()), Some("completed"));
                 worktree_enabled: false,
                 cwd: "/tmp".to_string(),
+        std::fs::remove_dir_all(directory).unwrap();
                 parent_agent_id: Some(child.id.clone()),
                 model: None,
                 provider: None,

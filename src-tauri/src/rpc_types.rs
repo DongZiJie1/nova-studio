@@ -55,6 +55,8 @@ pub enum RpcCommand {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         images: Option<Vec<ImageContent>>,
+        #[serde(rename = "requireRunning", skip_serializing_if = "Option::is_none")]
+        require_running: Option<bool>,
     },
     #[serde(rename = "summarize_task_result")]
     SummarizeTaskResult {

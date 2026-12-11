@@ -13,6 +13,8 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex, RwLock};
 use uuid::Uuid;
 
+pub const PERSONAL_AGENT_ID: &str = "agent-nova-personal";
+
 const MAX_AGENT_DEPTH: u64 = 2;
 
 /// Central manager for all agent processes.
@@ -434,6 +436,21 @@ impl AgentManager {
         self.agents.read().await.get(agent_id).cloned()
     }
 
+    pub async fn resume_worker(&self, agent_id: &str, parent_id: &str) -> Result<(), String> {
+        if let Some(process) = self.get_process(agent_id).await {
+            if process.is_alive().await {
+                if matches!(process.get_status().await, crate::rpc_types::AgentStatus::Streaming) {
+                    return Err("Worker is already processing a message".into());
+                }
+            } else {
+                self.agents.write().await.remove(agent_id);
+            }
+        }
+        self.activate(agent_id).await?;
+        self.inherit_permission_mode(agent_id, parent_id).await?;
+        Ok(())
+    }
+
     /// Spawn a new agent process
     pub async fn spawn(&self, request: SpawnRequest) -> Result<AgentInfo, String> {
         self.spawn_inner(request, None).await
@@ -546,7 +563,7 @@ impl AgentManager {
             id: agent_id.clone(),
             created_by: Some(request.parent_agent_id.clone().unwrap_or_else(|| "user".to_string())),
             parent_agent_id: request.parent_agent_id,
-            name: Some("Nova".to_string()),
+            name: Some(name),
             cwd,
             model: request.model,
             provider: request.provider,
@@ -764,6 +781,8 @@ impl AgentManager {
         if let Some(agent) = self.get_process(&agent_id).await {
             let _ = agent.send_command(&RpcCommand::GetMessages { id: None });
             let _ = agent.send_command(&RpcCommand::GetState { id: None });
+        let name = args.windows(2).find(|args| args[0] == "--studio-worker")
+            .map(|args| args[1].clone()).unwrap_or_else(|| "Nova".into());
             let _ = agent.send_command(&RpcCommand::GetSessionStats { id: None });
             let _ = agent.send_command(&RpcCommand::GetAvailableModels { id: None });
             let _ = agent.send_command(&RpcCommand::GetToolPermissionMode { id: None });
@@ -1222,9 +1241,22 @@ impl AgentManager {
     }
 
     /// Discard the agent's work and remove the worktree.
+            require_running: None,
     pub async fn reject_worktree(&self, agent_id: &str) -> Result<(), String> {
         let info = self.require_active_worktree(agent_id).await?;
         worktree::remove_worktree(&info).await?;
+    pub async fn steer_running(&self, agent_id: &str, message: String) -> Result<(), String> {
+        let agent = self.get_process(agent_id).await.ok_or("Agent not found")?;
+        let id = Uuid::new_v4().to_string();
+        let command = RpcCommand::Steer {
+            id: Some(id.clone()),
+            message,
+            images: None,
+            require_running: Some(true),
+        };
+        self.request_agent_command(agent, command, &id, 10).await.map(|_| ())
+    }
+
         self.finish_worktree(agent_id, &info, WorktreeState::Rejected).await
     }
 
