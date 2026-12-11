@@ -98,8 +98,58 @@ pub fn list_persistent_agents() -> Result<Vec<PersistentAgent>, String> {
     Ok(items)
 }
 
+pub fn create_persistent_bot(
+    input: AgentInput,
+    tools: &serde_json::Value,
+    skills: &serde_json::Value,
+) -> Result<PersistentAgent, String> {
+    create_persistent_bot_at(&nova_agent_dir()?, input, tools, skills)
+}
+
+fn create_persistent_bot_at(
+    root: &Path,
+    mut input: AgentInput,
+    tools: &serde_json::Value,
+    skills: &serde_json::Value,
+) -> Result<PersistentAgent, String> {
+    if input.id.is_some() {
+        return Err("创建 Bot 时不能指定现有身份".into());
+    }
+    if input.instructions.trim().is_empty() {
+        return Err("请提供 Bot 的身份指令".into());
+    }
+    validate_selected_capabilities(&mut input.tools, tools, "工具")?;
+    validate_selected_capabilities(&mut input.skills, skills, "Skill")?;
+    save_persistent_agent_at(root, input)
+}
+
+fn validate_selected_capabilities(
+    selected: &mut Vec<String>,
+    catalog: &serde_json::Value,
+    label: &str,
+) -> Result<(), String> {
+    let names: std::collections::HashSet<_> = catalog
+        .as_array()
+        .ok_or_else(|| format!("无法读取{label}列表"))?
+        .iter()
+        .filter_map(|item| item.get("name").and_then(serde_json::Value::as_str))
+        .collect();
+    for name in selected.iter() {
+        if !names.contains(name.as_str()) {
+            return Err(format!("不可用的{label}：{name}"));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    selected.retain(|name| seen.insert(name.clone()));
+    Ok(())
+}
+
 #[tauri::command]
 pub fn save_persistent_agent(input: AgentInput) -> Result<PersistentAgent, String> {
+    save_persistent_agent_at(&nova_agent_dir()?, input)
+}
+
+fn save_persistent_agent_at(root: &Path, input: AgentInput) -> Result<PersistentAgent, String> {
     let _guard = PROFILE_LOCK.lock().map_err(|e| e.to_string())?;
     if input.name.trim().is_empty() || input.name.chars().count() > 80 {
         return Err("Agent 名称需要 1–80 个字符".into());
@@ -112,7 +162,7 @@ pub fn save_persistent_agent(input: AgentInput) -> Result<PersistentAgent, Strin
         .id
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let dir = directory(&id)?;
+    let dir = directory_at(root, &id)?;
     let previous = if input.id.is_some() {
         Some(read_profile(&dir)?)
     } else {
@@ -233,6 +283,42 @@ pub async fn archive_persistent_agent_memory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bot_creation_checks_capabilities_and_saves_a_reusable_profile() {
+        let root = std::env::temp_dir().join(format!("nova-bot-test-{}", uuid::Uuid::new_v4()));
+        let tools = serde_json::json!([{ "name": "read" }]);
+        let skills = serde_json::json!([{ "name": "review" }]);
+        let input = || AgentInput {
+            id: None,
+            name: "Reviewer".into(),
+            description: "Reviews changes".into(),
+            instructions: "Review carefully".into(),
+            tools: vec!["read".into()],
+            skills: vec!["review".into()],
+        };
+        let mut invalid = input();
+        invalid.skills.push("unknown".into());
+        assert!(create_persistent_bot_at(&root, invalid, &tools, &skills).is_err());
+        let mut invalid = input();
+        invalid.tools.push("bash".into());
+        assert!(create_persistent_bot_at(&root, invalid, &tools, &skills).is_err());
+        assert!(!root.exists());
+
+        let created = create_persistent_bot_at(&root, input(), &tools, &skills).unwrap();
+        let dir = directory_at(&root, &created.id).unwrap();
+        let saved = read_profile(&dir).unwrap();
+        assert_eq!(saved.name, "Reviewer");
+        assert_eq!(saved.instructions, "Review carefully");
+        assert_eq!(saved.tools, vec!["read"]);
+        assert_eq!(saved.skills, vec!["review"]);
+        assert!(saved.runs.is_empty());
+
+        let mut overwrite = input();
+        overwrite.id = Some(created.id);
+        assert!(create_persistent_bot_at(&root, overwrite, &tools, &skills).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn profiles_persist_and_reject_path_escape() {
         let root = std::env::temp_dir().join(format!("nova-profile-test-{}", uuid::Uuid::new_v4()));

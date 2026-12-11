@@ -80,7 +80,6 @@ import { AgentTeamsPage } from "../agents/AgentTeamsPage";
 import { SchedulePage } from "../schedules/SchedulePage";
 import { useScheduleStore } from "../../stores/schedule-store";
 import { StreamingText } from "../chat/StreamingText";
-import { AnalysisGroup } from "../chat/AnalysisGroup.tsx";
 import { Markdown } from "../chat/Markdown";
 import { SlashCommandMenu } from "../chat/SlashCommandMenu";
 import { FileMentionMenu } from "../chat/FileMentionMenu";
@@ -470,9 +469,6 @@ type TrajectoryDetailView = "execution" | "json";
 
 interface ChatHistoryProps {
   messages: AgentState["messages"];
-  liveTools: AgentState["activeToolCalls"];
-  liveThinking: string;
-  analyzing: boolean;
   agentSenderLabels: Record<string, string>;
   avatarId: AgentState["avatarId"];
   actionableAssistantMessageIds: Set<string>;
@@ -486,9 +482,6 @@ interface ChatHistoryProps {
 
 const ChatHistory = memo(function ChatHistory({
   messages,
-  liveTools,
-  liveThinking,
-  analyzing,
   agentSenderLabels,
   avatarId,
   actionableAssistantMessageIds,
@@ -499,29 +492,7 @@ const ChatHistory = memo(function ChatHistory({
   onRevertFileChange,
   onReviewFileChange,
 }: ChatHistoryProps) {
-  const groups: Array<{ id: string; activities: AgentState["messages"]; turnStartedAt?: number; message?: AgentState["messages"][number] }> = [];
-  let pending: AgentState["messages"] = [];
-  let analysisId = "initial-analysis";
-  let turnStartedAt: number | undefined;
-  for (const message of messages) {
-    // Retrieved memories are context produced before the reply, so they belong in
-    // the same collapsible analysis block as thinking and tool activity.
-    if (message.role === "thinking" || message.role === "tool" || message.role === "memory") {
-      pending.push(message);
-    } else {
-      if (pending.length) {
-        groups.push({ id: analysisId, activities: pending, turnStartedAt });
-        pending = [];
-      }
-      groups.push({ id: message.id, activities: [], message });
-      analysisId = `${message.id}-analysis`;
-      if (message.role === "user") turnStartedAt = message.timestamp;
-    }
-  }
-  if (pending.length || liveTools.size || liveThinking || analyzing) {
-    groups.push({ id: analysisId, activities: pending, turnStartedAt });
-  }
-  return groups.map(({ id, activities, message, turnStartedAt }, index) => message ? (
+  return messages.map((message) => (
     <div
       key={message.id}
       id={message.role === "user" ? `conversation-turn-${message.id}` : undefined}
@@ -540,15 +511,6 @@ const ChatHistory = memo(function ChatHistory({
         fileChanges={turnFileChangesByAssistantId.get(message.id)}
       />
     </div>
-  ) : (
-    <AnalysisGroup
-      key={id}
-      activities={activities}
-      turnStartedAt={turnStartedAt}
-      tools={index === groups.length - 1 ? Array.from(liveTools.values()) : []}
-      thinking={index === groups.length - 1 ? liveThinking : ""}
-      running={index === groups.length - 1 && analyzing}
-    />
   ));
 });
 
@@ -2422,20 +2384,9 @@ export function AppShell() {
     return entries;
   }, [activeAgent?.contextSnapshot]);
   const chatMessages = useMemo(() => {
-    const grouped: AgentState["messages"] = [];
-    for (const message of activeAgent?.messages ?? []) {
-      if (message.role === "agent_batch") continue;
-      const previous = grouped[grouped.length - 1];
-      if (message.role === "tool" && previous?.role === "tool") {
-        grouped[grouped.length - 1] = {
-          ...previous,
-          toolCalls: [...(previous.toolCalls ?? []), ...(message.toolCalls ?? [])],
-        };
-      } else {
-        grouped.push(message);
-      }
-    }
-    return grouped;
+    return (activeAgent?.messages ?? []).filter(({ role }) =>
+      role !== "agent_batch" && role !== "thinking" && role !== "tool" && role !== "memory"
+    );
   }, [activeAgent?.messages]);
   const actionableAssistantMessageIds = useMemo(() => {
     const ids = new Set<string>();
@@ -3597,7 +3548,7 @@ export function AppShell() {
                   </button>
                   <button type="button" className={`sidebar-collapsed-action ${todosOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTeamsOpen(false); setTodosOpen(true); }} aria-label="待办" aria-current={todosOpen ? "page" : undefined} data-tooltip="待办"><ListTodo size={19} />{todoWarningBadge}</button>
                   <button type="button" className={`sidebar-collapsed-action ${schedulesOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); setTeamsOpen(false); }} aria-label="定时任务" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="定时任务"><CalendarClock size={19} />{scheduleBadge}</button>
-                  <button type="button" className={`sidebar-collapsed-action ${teamsOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }} aria-label="Agent Teams" aria-current={teamsOpen ? "page" : undefined} data-tooltip="Agent Teams"><Bot size={19} /></button>
+                  <button type="button" className={`sidebar-collapsed-action ${teamsOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }} aria-label="Bot" aria-current={teamsOpen ? "page" : undefined} data-tooltip="Bot"><Bot size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action" onClick={() => setSidebarCollapsed(false)} aria-label="查看工作区" data-tooltip="查看工作区"><FolderOpen size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action sidebar-collapsed-github" onClick={() => void openUrl("https://github.com/DongZiJie1/nova-agent")} aria-label="打开 Nova Agent GitHub" data-tooltip="Nova Agent GitHub"><GithubMark size={19} /></button>
                   <button type="button" className="sidebar-collapsed-action sidebar-collapsed-settings" onClick={openSettings} aria-label="设置" data-tooltip="设置"><Settings size={19} /></button>
@@ -3706,7 +3657,7 @@ export function AppShell() {
                     <span className="sidebar-nav-label">定时任务</span>
                     {scheduleBadge}
                   </button>
-                  <button type="button" className={`sidebar-nav-row sidebar-nav-row-child ${teamsOpen ? "sidebar-nav-row-active" : ""}`} aria-current={teamsOpen ? "page" : undefined} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }}><span className="sidebar-nav-icon"><Bot size={14} /></span><span className="sidebar-nav-label">Agent Teams</span></button>
+                  <button type="button" className={`sidebar-nav-row sidebar-nav-row-child ${teamsOpen ? "sidebar-nav-row-active" : ""}`} aria-current={teamsOpen ? "page" : undefined} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }}><span className="sidebar-nav-icon"><Bot size={14} /></span><span className="sidebar-nav-label">Bot</span></button>
                 </nav>
               </header>
 
@@ -4313,9 +4264,6 @@ export function AppShell() {
                   <ChatHistory
                     key={activeAgent.id}
                     messages={chatMessages}
-                    liveTools={activeAgent.activeToolCalls}
-                    liveThinking={activeAgent.streamingThinking}
-                    analyzing={activeAgent.status === "streaming" && !streamingText}
                     agentSenderLabels={agentSenderLabels}
                     avatarId={activeAgent.avatarId}
                     actionableAssistantMessageIds={actionableAssistantMessageIds}

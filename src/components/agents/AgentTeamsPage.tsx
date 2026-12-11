@@ -211,7 +211,7 @@ export function AgentTeamsPage({
         <div>
           <span className="todo-eyebrow">YOUR AGENT WORKSPACE</span>
           <h1>
-            Agent Teams <small>{items.length}</small>
+            Bot <small>{items.length}</small>
           </h1>
           <p>为不同职责配置专属 Agent，让身份、技能与经验持续积累。</p>
         </div>
@@ -240,16 +240,16 @@ export function AgentTeamsPage({
         </div>
       )}
       <div className="agent-workbench">
-        <aside className="agent-profile-list" aria-label="Agent 列表">
+        <aside className="agent-profile-list" aria-label="Bot 列表">
           <div className="agent-list-heading">
-            <span>全部 Agent</span>
+            <span>全部 Bot</span>
             <small>{items.length}</small>
           </div>
           <label className="agent-list-search">
             <Search size={15} aria-hidden="true" />
             <input
-              aria-label="搜索 Agent"
-              placeholder="搜索 Agent…"
+              aria-label="搜索 Bot"
+              placeholder="搜索 Bot…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

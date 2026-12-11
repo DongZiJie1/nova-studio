@@ -1,4 +1,5 @@
 use crate::agent_manager::{AgentManager, PERSONAL_AGENT_ID};
+use crate::persistent_agents::{create_persistent_bot, AgentInput, PersistentAgent};
 use crate::rpc_types::{
     AgentInfo, CollaborationContext, FileReference, ImageContent, SpawnRequest,
 };
@@ -2009,6 +2010,47 @@ async fn list_child_agents(
     Ok(Json(descendants))
 }
 
+#[derive(Serialize)]
+struct BotCapabilities {
+    tools: serde_json::Value,
+    skills: serde_json::Value,
+}
+
+async fn bot_capabilities(
+    AxumState(state): AxumState<AppState>,
+) -> Result<Json<BotCapabilities>, (StatusCode, Json<ApiError>)> {
+    let (tools, skills) = tokio::try_join!(
+        state.manager.list_agent_tools(),
+        state.manager.list_installed_agent_skills()
+    )
+    .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, "bot_catalog_error", error, None))?;
+    Ok(Json(BotCapabilities { tools, skills }))
+}
+
+#[derive(Deserialize)]
+struct CreateBotRequest {
+    source_agent_id: String,
+    input: AgentInput,
+}
+
+async fn create_bot(
+    AxumState(state): AxumState<AppState>,
+    Json(body): Json<CreateBotRequest>,
+) -> Result<Json<PersistentAgent>, (StatusCode, Json<ApiError>)> {
+    if body.source_agent_id != PERSONAL_AGENT_ID {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "bot_creation_forbidden",
+            "只有主 Nova 可以通过对话创建 Bot",
+            None,
+        ));
+    }
+    let Json(capabilities) = bot_capabilities(AxumState(state)).await?;
+    create_persistent_bot(body.input, &capabilities.tools, &capabilities.skills)
+        .map(Json)
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_creation_failed", error, None))
+}
+
 /// Build the hub API router with token auth applied.
 fn build_router(state: AppState) -> Router {
     Router::new()
@@ -2027,6 +2069,8 @@ fn build_router(state: AppState) -> Router {
         .route("/tasks/batches/{batch_id}/seal", post(seal_task_batch))
         .route("/tasks/batches/{batch_id}", get(get_task_batch))
         .route("/tasks/wait", post(wait_tasks))
+        .route("/bots/capabilities", get(bot_capabilities))
+        .route("/bots", post(create_bot))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_hub_token,

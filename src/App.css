@@ -1852,27 +1852,31 @@ body {
   word-break: break-word;
   overflow-wrap: anywhere;
   text-align: left;
+  background: linear-gradient(
+    135deg,
+    var(--msg-tint-start, var(--color-accent-start)),
+    var(--msg-tint-end, var(--color-accent-end))
+  );
+  color: var(--msg-text, #fff);
+  box-shadow: 0 2px 10px rgba(129, 140, 248, 0.25);
 }
 
 .msg-bubble-user {
-  background: linear-gradient(
-    135deg,
-    var(--color-accent-start),
-    var(--color-accent-end)
-  );
-  color: #fff;
-  border-bottom-right-radius: 4px;
-  box-shadow: 0 2px 10px rgba(129, 140, 248, 0.25);
+  border-end-end-radius: 4px;
   white-space: pre-wrap;
 }
 
 .msg-bubble-assistant {
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  box-shadow: none;
+  --msg-tint-start: #222642;
+  --msg-tint-end: #211e35;
+  --msg-text: var(--color-text-primary);
+  border-end-start-radius: 4px;
+  min-width: 0;
+  max-width: min(100%, 820px);
+}
+
+.msg-bubble-assistant .md-body {
+  color: inherit;
 }
 
 .msg-cursor {
@@ -13044,24 +13048,34 @@ body {
   content: none;
 }
 
-/* User messages keep the accent hue as a tint, while the actual material is
-   translucent scene-sampling glass rather than an opaque blue bubble. */
-[data-custom-background] .msg-bubble-user {
+/* Opaque bubble colors keep text readable over every scene. */
+[data-custom-background] .msg-bubble {
   isolation: isolate;
   overflow: hidden;
   padding: 11px 16px;
   border: 1px solid rgba(218, 226, 255, 0.22);
-  border-bottom-right-radius: 6px;
-  color: rgba(248, 250, 255, 0.96);
+  color: var(--msg-text, rgba(248, 250, 255, 0.96));
   background:
     radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.2), transparent 35%),
-    linear-gradient(135deg, rgba(111, 137, 246, 0.46), rgba(105, 91, 211, 0.3)),
-    rgba(25, 32, 47, 0.2);
+    linear-gradient(135deg, var(--msg-tint-start), var(--msg-tint-end));
   box-shadow:
     0 12px 30px rgba(29, 39, 75, 0.18),
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     inset 1px 0 0 rgba(255, 255, 255, 0.07),
-    inset 0 -1px 0 rgba(31, 35, 72, 0.2);  text-shadow: 0 1px 2px rgba(20, 25, 45, 0.16);
+    inset 0 -1px 0 rgba(31, 35, 72, 0.2);
+  text-shadow: 0 1px 2px rgba(20, 25, 45, 0.16);
+}
+
+[data-custom-background] .msg-bubble-user {
+  --msg-tint-start: #404e87;
+  --msg-tint-end: #393461;
+  border-end-end-radius: 6px;
+}
+
+[data-custom-background] .msg-bubble-assistant {
+  --msg-tint-start: #293f60;
+  --msg-tint-end: #273751;
+  border-end-start-radius: 6px;
 }
 
 [data-custom-background] .msg-avatar-user {
@@ -13076,18 +13090,27 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     inset 0 -1px 0 rgba(31, 35, 72, 0.16);}
 
-:root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-bubble-user {
+:root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-bubble {
   color: #233858;
   border-color: rgba(75, 108, 181, 0.2);
   background:
     radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.48), transparent 36%),
-    linear-gradient(135deg, rgba(109, 144, 229, 0.24), rgba(126, 116, 219, 0.15)),
-    rgba(225, 235, 249, 0.26);
+    linear-gradient(135deg, var(--msg-tint-start), var(--msg-tint-end));
   box-shadow:
     0 12px 28px rgba(55, 79, 125, 0.13),
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
     inset 0 -1px 0 rgba(70, 96, 144, 0.09);
   text-shadow: none;
+}
+
+:root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-bubble-user {
+  --msg-tint-start: #dbe4fa;
+  --msg-tint-end: #dddff3;
+}
+
+:root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-bubble-assistant {
+  --msg-tint-start: #dbe9fb;
+  --msg-tint-end: #e3edfa;
 }
 
 :root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-avatar-user {
