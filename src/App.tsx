@@ -9,6 +9,7 @@ import { DesktopPetController } from "./components/pet/DesktopPetController";
 import { listAgents, onAgentEvent, requestMessages } from "./lib/tauri-bridge";
 import type { AgentEventPayload } from "./lib/rpc-types";
 import { useAgentStore } from "./stores/agent-store";
+import { useNotificationStore } from "./stores/notification-store";
 import { useScheduleStore } from "./stores/schedule-store";
 import { useTodoStore } from "./stores/todo-store";
 import { useUiStore } from "./stores/ui-store";
@@ -139,6 +140,19 @@ function App() {
       }
 
       // Preserve event order: a message_end must never overtake buffered deltas.
+      if (payload.event.type === "personal_reflection_task") {
+        useTodoStore.getState().markTodosChanged();
+        return;
+      }
+      if (payload.event.type === "personal_attention") {
+        useNotificationStore.getState().push({
+          agentId: payload.agentId,
+          agentName: "Nova",
+          status: "attention",
+          detail: payload.event.content,
+        });
+        return;
+      }
       flushDeltas(payload.agentId);
       handleAgentEvent(payload);
       if (isTodoMutation(payload)) {

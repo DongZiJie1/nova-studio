@@ -470,18 +470,18 @@ function FactSourceDialog({ fact, onClose }: { fact: FactMemoryFact; onClose: ()
   }, [firstSourceId]);
   return createPortal(
     <div className="personalization-modal-backdrop" onMouseDown={onClose}>
-      <section className="personalization-form personalization-modal" role="dialog" aria-modal="true"
+      <section className="personalization-form personalization-modal fact-source-dialog" role="dialog" aria-modal="true"
         aria-labelledby={headingId} onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
-        <header className="personalization-modal-header">
+        <header className="personalization-modal-header fact-source-header">
           <div><h2 id={headingId}>来源会话</h2><p>{fact.text}</p></div>
           <button type="button" autoFocus className="personalization-modal-close" aria-label="关闭" onClick={onClose}><X size={16} /></button>
         </header>
-        <div className="personalization-modal-fields" style={{ maxHeight: "55vh", overflowY: "auto" }}>
+        <div className="personalization-modal-fields fact-source-messages">
           {sourceError ? <p role="alert">{sourceError}</p> : !messages ? (
             <p role="status">正在读取来源…</p>
           ) : messages.map((message) => (
-            <article key={message.id} ref={message.id === firstSourceId ? sourceMessage : undefined} className={message.isSource ? "suggestion-card" : undefined}>
+            <article key={message.id} ref={message.id === firstSourceId ? sourceMessage : undefined} className={`fact-source-message${message.isSource ? " fact-source-message-highlight" : ""}`}>
               <strong>{message.isSource ? (message.role === "user" ? "来源用户消息" : "旧记录的定位锚点") : (message.role === "user" ? "用户" : "Nova")}</strong>
               {message.isSource && <p className="suggestion-date">消息 ID　{message.id}</p>}
               <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.text}</p>

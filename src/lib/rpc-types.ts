@@ -153,6 +153,8 @@ export type AgentMessage =
       previousMode: ToolPermissionMode;
     }
   | { type: "agent_settled" }
+  | { type: "personal_attention"; content: string }
+  | { type: "personal_reflection_task" }
   | { type: "agent_name_update"; name: string }
   | { type: "agent_delegated_task"; sourceAgentId: string; task: string }
   | { type: "agent_task_result"; result: Record<string, unknown> }

@@ -67,6 +67,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(pet) = window.get_webview_window("desktop-pet") {
                     let _ = pet.destroy();
@@ -139,6 +146,17 @@ pub fn run() {
 
             // Create the central AgentManager
             let state_path = app.handle().path().app_data_dir()?.join("agents.json");
+            if let Some(directory) = state_path.parent() {
+                std::fs::create_dir_all(directory)?;
+            }
+            let studio_lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(state_path.with_file_name("studio.lock"))?;
+            studio_lock.try_lock()?;
+            app.manage(studio_lock);
             let manager = Arc::new(AgentManager::new(cli_path, state_path));
 
             let restore_manager = manager.clone();
@@ -194,7 +212,12 @@ pub fn run() {
             let manager_ref = app.state::<AgentManagerState>().0.clone();
             tauri::async_runtime::spawn(async move {
                 let mut rx = manager_ref.subscribe_global();
-                while let Ok((agent_id, event)) = rx.recv().await {
+                loop {
+                    let (agent_id, event) = match rx.recv().await {
+                        Ok(event) => event,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     log::debug!(
                         "[event] -> frontend: agent={} type={}",
                         agent_id,
@@ -205,6 +228,24 @@ pub fn run() {
                         "event": event,
                     });
                     let _ = app_handle.emit("agent-event", &payload);
+                }
+            });
+
+            let reflection_manager = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if let Err(error) = reflection_manager.reflect_if_due().await {
+                        log::warn!("Nova reflection failed: {error}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
+                }
+            });
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if let Err(error) = manager.resume_personal_agent().await {
+                        log::warn!("Failed to resume the personal agent: {error}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                 }
             });
 
@@ -219,6 +260,10 @@ pub fn run() {
             persistent_agents::run_persistent_agent,
             persistent_agents::get_persistent_agent_memory,
             persistent_agents::archive_persistent_agent_memory,
+            commands::ensure_personal_agent,
+            commands::set_personal_workspace,
+            commands::personal_reflection_enabled,
+            commands::set_personal_reflection,
             commands::spawn_agent,
             commands::stop_agent,
             commands::list_agents,
@@ -289,6 +334,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let manager = app.state::<AgentManagerState>().0.clone();
                 tauri::async_runtime::block_on(async move {

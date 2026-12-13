@@ -195,7 +195,7 @@ export const ChatMessage = memo(function ChatMessage({
       <div className="msg-row msg-row-special">
         <div className={`msg-notice ${isError ? "msg-notice-error" : ""}`} role="status">
           <Info size={13} />
-          <span>{message.content}</span>
+          <span>{message.authorLabel && <strong>{message.authorLabel} · </strong>}{message.content}</span>
         </div>
       </div>
     );
@@ -291,7 +291,7 @@ export const ChatMessage = memo(function ChatMessage({
         </div>
         {message.role === "agent_result" && message.sourceAgentId && (
           <div className="agent-result-links" aria-label="子 Agent 结果操作">
-            <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "chat")}><MessageCircle size={13} />查看会话 / Diff</button>
+            <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "chat")}><MessageCircle size={13} />打开 Worker 会话</button>
             <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "trajectory")}><Route size={13} />查看工具轨迹</button>
           </div>
         )}
@@ -314,7 +314,7 @@ export const ChatMessage = memo(function ChatMessage({
             }}>{copied ? <Check size={14} /> : <Copy size={14} />}</button>
             <button type="button" className={message.feedback === "up" ? "message-response-action-active message-response-action-up" : ""} title="有帮助" aria-label="有帮助" aria-pressed={message.feedback === "up"} onClick={() => onFeedback?.(message, message.feedback === "up" ? null : "up")}><ThumbsUp size={14} />{message.feedback === "up" && <span>已赞</span>}</button>
             <button type="button" className={message.feedback === "down" ? "message-response-action-active message-response-action-down" : ""} title="没有帮助" aria-label="没有帮助" aria-pressed={message.feedback === "down"} onClick={() => onFeedback?.(message, message.feedback === "down" ? null : "down")}><ThumbsDown size={14} />{message.feedback === "down" && <span>已踩</span>}</button>
-            <button type="button" title="从此回复分叉会话" aria-label="从此回复分叉会话" disabled={!message.entryId} onClick={() => onFork?.(message)}><GitFork size={14} /></button>
+            {onFork && <button type="button" title="从此回复分叉会话" aria-label="从此回复分叉会话" disabled={!message.entryId} onClick={() => onFork?.(message)}><GitFork size={14} /></button>}
           </div>
         )}
       </div>

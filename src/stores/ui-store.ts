@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 export type AppTheme = "midnight" | "arctic-dawn" | "glacier-glass" | "glass-walkers";
-const DEFAULT_BACKGROUND_URL = "/images/arctic-dawn-journey.jpg";
+const PREVIOUS_DEFAULT_BACKGROUND_URL = "/images/arctic-dawn-journey.jpg";
 
 interface UiState {
   theme: AppTheme;
@@ -28,7 +28,7 @@ export const useUiStore = create<UiState>()(
     (set) => ({
       theme: "arctic-dawn",
       bgPreset: "mesh-amber",
-      customBgUrl: DEFAULT_BACKGROUND_URL,
+      customBgUrl: null,
       backgroundBlur: 0,
       backgroundDim: 30,
       sidebarCollapsed: true,
@@ -47,14 +47,13 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: "nova-ui",
-      version: 3,
+      version: 4,
       migrate: (persistedState, version) => {
-        let state = persistedState as Partial<UiState>;
-        if (version === 0 && !state.customBgUrl) {
-          state = { ...state, customBgUrl: DEFAULT_BACKGROUND_URL };
-        }
+        const state = persistedState as Partial<UiState>;
         return {
           ...state,
+          customBgUrl: version < 4 && state.customBgUrl === PREVIOUS_DEFAULT_BACKGROUND_URL
+            ? null : state.customBgUrl ?? null,
           backgroundBlur: state.backgroundBlur ?? 0,
           backgroundDim: state.backgroundDim ?? 30,
         } as UiState;

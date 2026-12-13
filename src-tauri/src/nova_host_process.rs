@@ -62,6 +62,7 @@ impl NovaHostProcess {
             .current_dir(cwd)
             .env("NOVA_HUB_URL", hub_url)
             .env("NOVA_HUB_TOKEN", hub_token)
+            .env_remove("NOVA_PERSONAL_EVENT_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

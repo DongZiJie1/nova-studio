@@ -27,6 +27,7 @@ import {
 } from "../lib/agent-avatars";
 import {
   listAgentTasks,
+  PERSONAL_AGENT_ID,
   requestSessionStats,
   type AgentBatchInfo,
   type AgentTaskInfo,
@@ -340,6 +341,18 @@ function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<strin
         : Date.parse(message.timestamp ?? "");
     const timestamp = Number.isFinite(parsedTimestamp) ? parsedTimestamp : Date.now();
 
+    if (message.role === "custom" && message.customType === "nova_studio.attention") {
+      hydrated.push({
+        id: stableId(message.entryId, timestamp),
+        entryId: message.entryId,
+        role: "notice",
+        authorLabel: "Nova · 主动关注",
+        content: messageText(message),
+        timestamp,
+      });
+      continue;
+    }
+
     if (message.role === "custom" && message.customType === "agent_collaboration_context") {
       const details = message.details && typeof message.details === "object"
         ? message.details as Record<string, unknown>
@@ -521,7 +534,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
         : [...s.agents, agent];
       return {
         agents: sortAgentsByCreatedAt(nextAgents),
-        activeAgentId: s.activeAgentId ?? agent.id,
+        activeAgentId: agent.id === PERSONAL_AGENT_ID ? PERSONAL_AGENT_ID : s.activeAgentId,
       };
     }),
 
@@ -534,12 +547,12 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           ? mergeAgentInfo(current, info)
           : agentStateFromInfo(info);
       }));
+      const personal = currentById.get(PERSONAL_AGENT_ID);
+      if (personal && !agents.some((agent) => agent.id === PERSONAL_AGENT_ID)) agents.unshift(personal);
       return {
         agents,
         activeAgentId:
-          s.activeAgentId && agents.some((agent) => agent.id === s.activeAgentId)
-            ? s.activeAgentId
-            : null,
+          agents.some((agent) => agent.id === PERSONAL_AGENT_ID) ? PERSONAL_AGENT_ID : null,
       };
     }),
 
@@ -633,7 +646,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
                 )
               : [...s.agents, nextAgent],
           ),
-          activeAgentId: s.activeAgentId ?? agentId,
+          activeAgentId: agentId === PERSONAL_AGENT_ID ? PERSONAL_AGENT_ID : s.activeAgentId,
         };
       });
       return;

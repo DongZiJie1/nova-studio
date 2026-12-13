@@ -28,6 +28,7 @@ import {
   Clock3,
   FileText,
   FolderKanban,
+  ListTree,
   LoaderCircle,
   PenLine,
   Plus,
@@ -761,10 +762,60 @@ function TaskRowActions({ todo, busy, onOpen, onEdit, onToggle, onAbandon }: {
   );
 }
 
+function TodoDateTimeline({ items, today, busy, onToggle, onOpen }: {
+  items: TodoItem[];
+  today: string;
+  busy: boolean;
+  onToggle: (todo: TodoItem) => void;
+  onOpen: (id: string) => void;
+}) {
+  const weekStart = (date: Date) => {
+    const start = new Date(date);
+    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+    return start;
+  };
+  const currentWeek = localDateKey(weekStart(new Date(`${today}T12:00:00`)));
+  const groups = new Map<string, TodoItem[]>([[currentWeek, []]]);
+  for (const todo of items) {
+    const date = /^\d{4}-\d{2}-\d{2}/.test(todo.dueAt ?? "") ? todo.dueAt!.slice(0, 10) : "";
+    const parsed = date ? new Date(`${date}T12:00:00`) : null;
+    const key = parsed && !Number.isNaN(parsed.getTime()) ? localDateKey(weekStart(parsed)) : "";
+    if (key && key < currentWeek) continue;
+    groups.set(key, [...(groups.get(key) ?? []), todo]);
+  }
+  const dates = [...groups.keys()].sort((a, b) => !a ? 1 : !b ? -1 : a.localeCompare(b));
+  const total = [...groups.values()].reduce((sum, group) => sum + group.length, 0);
+  return (
+    <div className="todo-timeline-scroll">
+      <div className="todo-timeline">
+        <div className="todo-timeline-intro"><div><span>YOUR TIMELINE</span><h2>按周查看</h2><p>从本周开始，按截止日期安排每周任务。</p></div><span className="todo-timeline-total">{total} 项任务</span></div>
+        {dates.length === 0 && <div className="todo-empty">没有符合条件的任务</div>}
+        {dates.map((date) => {
+          const group = groups.get(date)!;
+          const parsed = date ? new Date(`${date}T12:00:00`) : null;
+          const end = parsed ? new Date(parsed) : null;
+          if (end) end.setDate(end.getDate() + 6);
+          const formatDate = (value: Date) => new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" }).format(value);
+          const label = parsed && end ? `${formatDate(parsed)} — ${formatDate(end)}` : "未设置日期";
+          return <section className={`todo-timeline-day ${date === currentWeek ? "is-today" : ""}`} key={date || "undated"}>
+            <div className="todo-timeline-marker" aria-hidden="true" />
+            <header><div><h3>{label}</h3>{date === currentWeek && <span className="todo-timeline-badge">本周</span>}</div><span>{group.length} 项</span></header>
+            <div className="todo-timeline-items">{group.length === 0 && <div className="todo-timeline-week-empty">本周暂无任务</div>}{group.map((todo) => <article className="todo-timeline-item" key={todo.id}>
+              <button type="button" className={`task-status task-status-${taskState(todo)}`} disabled={busy} aria-label={`${isClosedTodo(todo) ? "重新打开" : "完成"}：${todo.title}`} onClick={() => onToggle(todo)}><span className="task-list-status-glyph" aria-hidden="true">{taskState(todo) === "completed" ? <Check size={14} /> : taskState(todo) === "abandoned" ? <Ban size={14} /> : null}</span></button>
+              <button type="button" className="todo-timeline-item-main" onClick={() => onOpen(todo.id)}><strong>{todo.title}</strong><span>{date && <span>{todo.dueAt?.slice(0, 10)} 截止{todo.dueAt?.slice(0, 10) === today ? " · 今天" : ""}</span>}<span>{topicOf(todo)}</span><span>{taskState(todo) === "ready" ? "未开始" : STATE_LABEL[taskState(todo)]}</span>{todo.tags.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}</span></button>
+              <ChevronRight size={16} aria-hidden="true" />
+            </article>)}</div>
+          </section>;
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function TodoPage({ projects, onRunTodo, onOpenSession }: TodoPageProps) {
   const [state, setState] = useState<TodoState>({ version: 1, items: [] });
   const [query, setQuery] = useState("");
-  const [mode] = useState<"tree" | "list" | "folder">("folder");
+  const [mode, setMode] = useState<"tree" | "list" | "folder" | "timeline">("folder");
   const [folderTopic, setFolderTopic] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [selectedTopics, setSelectedTopics] = useState<Set<string>>(() => new Set());
@@ -943,6 +994,10 @@ export function TodoPage({ projects, onRunTodo, onOpenSession }: TodoPageProps) 
         <span className="task-summary">
           {openCount} 项待处理 · {completed} 项已完成 · {abandoned} 项已放弃
         </span>
+        <div className="task-view-switch" role="group" aria-label="待办视图">
+          <button type="button" aria-pressed={mode === "folder"} onClick={() => setMode("folder")}><FolderKanban size={15} />文件夹</button>
+          <button type="button" aria-pressed={mode === "timeline"} onClick={() => setMode("timeline")}><ListTree size={15} />时间线</button>
+        </div>
         <div className="task-toolbar-actions">
           {mode === "tree" ? (
             <button
@@ -1019,6 +1074,8 @@ export function TodoPage({ projects, onRunTodo, onOpenSession }: TodoPageProps) 
           suspended={!!selected || !!creating || !!pendingDelete} detailOpen={!!selected} busy={busy}
           onOpen={(id) => { setEditFromRow(false); setSelectedId(id); }}
           onCreate={openCreateTodo} onToggle={toggleTodo} />
+      ) : mode === "timeline" ? (
+        <TodoDateTimeline items={visible} today={today} busy={busy} onToggle={toggleTodo} onOpen={(id) => { setEditFromRow(false); setSelectedId(id); }} />
       ) : mode === "tree" ? (
         <TodoTreeCanvas
           items={state.items}

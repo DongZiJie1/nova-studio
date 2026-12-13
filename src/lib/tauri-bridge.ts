@@ -21,6 +21,24 @@ import type {
 
 // ─── Tauri Commands (frontend → Rust) ───
 
+export const PERSONAL_AGENT_ID = "agent-nova-personal";
+
+export function ensurePersonalAgent(cwd?: string, model?: string, provider?: string): Promise<AgentInfo | null> {
+  return invoke("ensure_personal_agent", { cwd, model, provider });
+}
+
+export function getPersonalReflection(): Promise<boolean> {
+  return invoke("personal_reflection_enabled");
+}
+
+export function setPersonalReflection(enabled: boolean): Promise<void> {
+  return invoke("set_personal_reflection", { enabled });
+}
+
+export function setPersonalWorkspace(cwd: string): Promise<AgentInfo> {
+  return invoke("set_personal_workspace", { cwd });
+}
+
 export async function spawnAgent(
   cwd: string,
   model?: string,

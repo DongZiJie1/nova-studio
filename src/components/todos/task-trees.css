@@ -2862,3 +2862,30 @@
   outline: 2px solid color-mix(in srgb, var(--color-accent-start) 60%, transparent);
   outline-offset: 2px;
 }
+
+/* Date-based view shares the existing task filters and detail panel. */
+.todo-timeline-scroll { flex: 1; min-height: 0; overflow: auto; padding: 30px 32px 60px; background: radial-gradient(circle at 75% 0%, color-mix(in srgb, var(--color-accent-start) 7%, transparent), transparent 45%); }
+.todo-timeline { max-width: 850px; margin: 0 auto; }
+.todo-timeline-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 34px; }
+.todo-timeline-intro > div > span { color: var(--color-accent-start); font-size: 10px; font-weight: 700; letter-spacing: .16em; }
+.todo-timeline-intro h2 { margin: 8px 0 5px; color: var(--color-text-primary); font-size: 23px; }
+.todo-timeline-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.todo-timeline-total { color: var(--color-text-muted); font-size: 12px; white-space: nowrap; }
+.todo-timeline-day { position: relative; margin-left: 7px; padding: 0 0 30px 31px; border-left: 1px solid var(--todo-border); }
+.todo-timeline-day:last-child { border-left-color: transparent; }
+.todo-timeline-marker { position: absolute; left: -5px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--color-text-muted); box-shadow: 0 0 0 4px var(--color-bg-primary); }
+.todo-timeline-day.is-today .todo-timeline-marker { background: var(--color-accent-start); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-start) 15%, var(--color-bg-primary)); }
+.todo-timeline-day header, .todo-timeline-day header > div { display: flex; align-items: center; gap: 10px; }
+.todo-timeline-day header { justify-content: space-between; margin-bottom: 12px; color: var(--color-text-muted); font-size: 12px; }
+.todo-timeline-day h3 { margin: 0; color: var(--color-text-primary); font-size: 14px; }
+.todo-timeline-badge { padding: 3px 7px; border-radius: 6px; color: var(--color-accent-start); background: color-mix(in srgb, var(--color-accent-start) 12%, transparent); font-size: 11px; }
+.todo-timeline-badge.is-overdue { color: var(--todo-tone-high); background: color-mix(in srgb, var(--todo-tone-high) 12%, transparent); }
+.todo-timeline-items { overflow: hidden; border: 1px solid var(--todo-border); border-radius: 14px; background: var(--todo-panel); }
+.todo-timeline-item { display: flex; align-items: center; gap: 14px; padding: 13px 16px; }
+.todo-timeline-item + .todo-timeline-item { border-top: 1px solid var(--todo-border); }
+.todo-timeline-item > svg { color: var(--color-text-muted); flex-shrink: 0; }
+.todo-timeline-item-main { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; background: transparent; cursor: pointer; }
+.todo-timeline-item-main strong { display: block; overflow: hidden; color: var(--color-text-primary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.todo-timeline-item-main > span { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; color: var(--color-text-muted); font-size: 11px; }
+@media (max-width: 600px) { .todo-timeline-scroll { padding: 24px 18px 45px; } .todo-timeline-day { padding-left: 22px; } }
+.todo-timeline-week-empty { padding: 18px 16px; color: var(--color-text-muted); font-size: 12px; }

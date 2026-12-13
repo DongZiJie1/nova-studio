@@ -457,7 +457,7 @@ impl Scheduler {
 							let result = self.with_lock(|| scheduled_tasks::record_scheduled_run_result_state(
 								scheduled_tasks::RecordScheduledRunResultInput {
 									task_id: task.id.clone(), run_id: run.id.clone(),
-									status: "completed".into(), error: None, summary,
+									status: "completed".into(), error: None, summary: summary.clone(),
 								}, Local::now()));
 							if let Err(error) = result {
 								log::error!("[scheduler] persist result failed: {error}");
@@ -465,6 +465,21 @@ impl Scheduler {
 								self.emit_run_updated(&task.id, &run.id, "completed", Some(agent_id.clone()), None);
 							}
 						}
+						let attention = outcome.summary;
+						if let Some(summary) = attention {
+							let manager = self.manager.clone();
+							let key = format!("schedule:{}", run.id);
+							let event = serde_json::json!({
+								"kind": "scheduled_task", "title": task.title,
+								"summary": summary.chars().take(2000).collect::<String>(),
+							});
+							tauri::async_runtime::spawn(async move {
+								if let Err(error) = manager.evaluate_attention(&key, event).await {
+									log::debug!("Scheduled attention decision skipped: {error}");
+								}
+							});
+						}
+
 						// Fire-and-forget runs must not keep an idle runtime alive
 						// until the next fire; the session file keeps the context.
 						if let Err(error) = self.manager.stop(&agent_id).await {

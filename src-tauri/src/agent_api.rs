@@ -1,5 +1,5 @@
 use crate::agent_manager::{AgentManager, PERSONAL_AGENT_ID};
-use crate::persistent_agents::{create_persistent_bot, AgentInput, PersistentAgent};
+use crate::persistent_agents::{create_persistent_bot, delete_bot_with_manager, list_persistent_agents, update_bot_basics, validate_selected_capabilities, AgentInput, BotBasicUpdate, PersistentAgent};
 use crate::rpc_types::{
     AgentInfo, CollaborationContext, FileReference, ImageContent, SpawnRequest,
 };
@@ -908,7 +908,7 @@ async fn try_resume_task_batch(
         "results": results,
     });
     let content = format!(
-        "[SUB_AGENT_BATCH_COMPLETED]\n\nAll delegated tasks in batch {batch_id} have finished. Continue the original task using the structured results in this message. Synthesize the findings instead of merely repeating them, resolve conflicts or omissions, perform any necessary verification or remaining work, and answer the user when the task is complete. Do not wait for or poll these finished Agents.\n\n{}",
+        "[SUB_AGENT_BATCH_COMPLETED]\n\nAll delegated tasks in batch {batch_id} have finished. Continue the original task using the structured results in this message. Synthesize the findings instead of merely repeating them, resolve conflicts or omissions, perform any necessary verification or remaining work, and answer the user when the task is complete. Give the user the key conclusion and the actual path or URL of any generated report when available. Mention material limitations or incomplete work. Keep the response concise; do not reproduce raw tool traces, commands, task IDs, or exhaustive file lists unless requested. Do not invent report paths. Do not wait for or poll these finished Agents.\n\n{}",
         serde_json::to_string_pretty(&details).unwrap_or_else(|_| "{}".to_string())
     );
     if let Err(error) = manager
@@ -2010,6 +2010,41 @@ async fn list_child_agents(
     Ok(Json(descendants))
 }
 
+#[derive(Deserialize)]
+struct PersonalEvent {
+    id: String,
+    source: String,
+    text: String,
+}
+
+/// The external bridge has a separate credential and can submit event data only.
+async fn personal_event(
+    AxumState(state): AxumState<AppState>,
+    headers: HeaderMap,
+    Json(event): Json<PersonalEvent>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+    let expected = std::env::var("NOVA_PERSONAL_EVENT_TOKEN").ok();
+    let supplied = headers.get("x-nova-event-token").and_then(|value| value.to_str().ok());
+    if !expected.as_deref().is_some_and(|token| !token.is_empty() && Some(token) == supplied) {
+        return Err(api_error(StatusCode::UNAUTHORIZED, "unauthorized", "Invalid event token", None));
+    }
+    if event.id.trim().is_empty() || event.id.len() > 128 || event.source.trim().is_empty()
+        || event.source.len() > 128 || event.text.trim().is_empty() || event.text.len() > 8192 {
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_event", "Invalid event size or empty field", None));
+    }
+    let key = serde_json::to_string(&(event.source.as_str(), event.id.as_str())).unwrap_or_default();
+    let processing = tokio::spawn(async move {
+        state.manager.evaluate_attention(&format!("external:{key}"), serde_json::json!({
+            "kind": "external", "source": event.source, "text": event.text,
+        })).await
+    });
+    let published = processing.await.map_err(|error| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, "event_error", error.to_string(), None)
+    })?.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, "event_error", error, None))?;
+
+    Ok(Json(serde_json::json!({ "published": published })))
+}
+
 #[derive(Serialize)]
 struct BotCapabilities {
     tools: serde_json::Value,
@@ -2051,6 +2086,48 @@ async fn create_bot(
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_creation_failed", error, None))
 }
 
+#[derive(Deserialize)]
+struct UpdateBotRequest {
+    source_agent_id: String,
+    update: BotBasicUpdate,
+}
+
+async fn list_bots() -> Result<Json<Vec<PersistentAgent>>, (StatusCode, Json<ApiError>)> {
+    list_persistent_agents().map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, "bot_list_failed", error, None))
+}
+
+async fn update_bot(
+    AxumState(state): AxumState<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(mut body): Json<UpdateBotRequest>,
+) -> Result<Json<PersistentAgent>, (StatusCode, Json<ApiError>)> {
+    if body.source_agent_id != PERSONAL_AGENT_ID {
+        return Err(api_error(StatusCode::FORBIDDEN, "bot_update_forbidden", "只有主 Nova 可以通过对话修改 Bot", None));
+    }
+    if body.update.tools.is_some() || body.update.skills.is_some() {
+        let Json(catalog) = bot_capabilities(AxumState(state)).await?;
+        if let Some(tools) = &mut body.update.tools { validate_selected_capabilities(tools, &catalog.tools, "工具").map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_update_failed", error, None))?; }
+        if let Some(skills) = &mut body.update.skills { validate_selected_capabilities(skills, &catalog.skills, "Skill").map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_update_failed", error, None))?; }
+    }
+    update_bot_basics(&id, body.update).map(Json).map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_update_failed", error, None))
+}
+
+#[derive(Deserialize)]
+struct DeleteBotRequest { source_agent_id: String }
+
+async fn delete_bot(
+    AxumState(state): AxumState<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(body): Json<DeleteBotRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+    if body.source_agent_id != PERSONAL_AGENT_ID {
+        return Err(api_error(StatusCode::FORBIDDEN, "bot_delete_forbidden", "只有主 Nova 可以通过对话删除 Bot", None));
+    }
+    delete_bot_with_manager(&state.manager, &id).await
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, "bot_delete_failed", error, None))?;
+    Ok(Json(serde_json::json!({ "deleted": true, "id": id })))
+}
+
 /// Build the hub API router with token auth applied.
 fn build_router(state: AppState) -> Router {
     Router::new()
@@ -2070,11 +2147,13 @@ fn build_router(state: AppState) -> Router {
         .route("/tasks/batches/{batch_id}", get(get_task_batch))
         .route("/tasks/wait", post(wait_tasks))
         .route("/bots/capabilities", get(bot_capabilities))
-        .route("/bots", post(create_bot))
+        .route("/bots", get(list_bots).post(create_bot))
+        .route("/bots/{bot_id}", axum::routing::patch(update_bot).delete(delete_bot))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_hub_token,
         ))
+        .route("/personal/events", post(personal_event))
         .with_state(state)
 }
 
@@ -2446,12 +2525,36 @@ mod tests {
             .and_then(|value| value.as_str())
             .unwrap();
 
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/tasks/delegate")
+                    .header("content-type", "application/json")
+                    .header("x-nova-token", manager.hub_token.as_str())
+                    .body(Body::from(serde_json::json!({
+                        "task": "Check the edge case too",
+                        "continue_task_id": task_id,
+                        "cwd": "/tmp",
+                        "source_agent_id": parent.id,
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(tasks.read().await.len(), 1);
+        assert!(tasks.read().await[task_id].delegated_task.ends_with("Check the edge case too"));
+        drop(hold_workers);
+
         let wait_body = serde_json::json!({
             "task_ids": [task_id],
             "wait_for": "all",
             "timeout_secs": 15
         });
         let response = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -2482,36 +2585,12 @@ mod tests {
             waited
                 .pointer("/tasks/0/summary")
                 .and_then(|value| value.as_str()),
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/tasks/delegate")
-                    .header("content-type", "application/json")
-                    .header("x-nova-token", manager.hub_token.as_str())
-                    .body(Body::from(serde_json::json!({
-                        "task": "Check the edge case too",
-                        "continue_task_id": task_id,
-                        "cwd": "/tmp",
-                        "source_agent_id": parent.id,
-                    }).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(tasks.read().await.len(), 1);
-        assert!(tasks.read().await[task_id].delegated_task.ends_with("Check the edge case too"));
-        drop(hold_workers);
-
             Some("mock summary")
         );
         let result_event = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let (event_agent_id, event) = events.recv().await.unwrap();
                 if event_agent_id == parent.id
-            .clone()
                     && event.get("type").and_then(serde_json::Value::as_str)
                         == Some("agent_task_result")
                 {
@@ -2527,42 +2606,6 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some("mock summary")
         );
-        manager.stop(&agent.id).await.unwrap();
-        manager.stop(&parent.id).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn child_agent_list_excludes_self_and_unrelated_conversations() {
-        let manager = Arc::new(AgentManager::new(
-            format!("{}/test-fixtures/mock-cli.sh", env!("CARGO_MANIFEST_DIR")),
-            std::env::temp_dir().join(format!("nova-studio-{}.json", uuid::Uuid::new_v4())),
-        ));
-        let parent = manager
-            .spawn(SpawnRequest {
-                worktree_enabled: false,
-                cwd: "/tmp".to_string(),
-                parent_agent_id: None,
-                model: None,
-                provider: None,
-                args: None,
-                depth: 0,
-            })
-            .await
-            .unwrap();
-        let child = manager
-            .spawn(SpawnRequest {
-                worktree_enabled: false,
-                cwd: "/tmp".to_string(),
-                parent_agent_id: Some(parent.id.clone()),
-                model: None,
-                provider: None,
-                args: None,
-                depth: 1,
-            })
-            .await
-            .unwrap();
-        let grandchild = manager
-            .spawn(SpawnRequest {
         manager.shutdown().await.unwrap();
         drop(app);
         let manager = Arc::new(AgentManager::new(cli_path, agent_path));
@@ -2619,9 +2662,45 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let completed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(completed.pointer("/tasks/0/status").and_then(|value| value.as_str()), Some("completed"));
+        manager.stop(&agent.id).await.unwrap();
+        manager.stop(&parent.id).await.unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn child_agent_list_excludes_self_and_unrelated_conversations() {
+        let manager = Arc::new(AgentManager::new(
+            format!("{}/test-fixtures/mock-cli.sh", env!("CARGO_MANIFEST_DIR")),
+            std::env::temp_dir().join(format!("nova-studio-{}.json", uuid::Uuid::new_v4())),
+        ));
+        let parent = manager
+            .spawn(SpawnRequest {
                 worktree_enabled: false,
                 cwd: "/tmp".to_string(),
-        std::fs::remove_dir_all(directory).unwrap();
+                parent_agent_id: None,
+                model: None,
+                provider: None,
+                args: None,
+                depth: 0,
+            })
+            .await
+            .unwrap();
+        let child = manager
+            .spawn(SpawnRequest {
+                worktree_enabled: false,
+                cwd: "/tmp".to_string(),
+                parent_agent_id: Some(parent.id.clone()),
+                model: None,
+                provider: None,
+                args: None,
+                depth: 1,
+            })
+            .await
+            .unwrap();
+        let grandchild = manager
+            .spawn(SpawnRequest {
+                worktree_enabled: false,
+                cwd: "/tmp".to_string(),
                 parent_agent_id: Some(child.id.clone()),
                 model: None,
                 provider: None,

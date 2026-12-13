@@ -382,6 +382,32 @@ pub async fn list_todos() -> Result<TodoState, String> {
 
 #[tauri::command]
 pub async fn create_todo(input: CreateTodoInput) -> Result<TodoState, String> {
+    create_todo_with_id(input, format!("todo_{}", uuid::Uuid::new_v4()), "user")
+}
+
+pub(crate) fn create_reflection_todo(
+    day: chrono::NaiveDate,
+    title: String,
+    description: String,
+) -> Result<Option<String>, String> {
+    let id = format!("todo_nova_reflection_{day}");
+    let result = create_todo_with_id(
+        CreateTodoInput {
+            topic: None,
+            title,
+            description,
+            tags: Vec::new(),
+            priority: None,
+            project_path: None,
+            due_at: None,
+        },
+        id.clone(),
+        "agent",
+    )?;
+    Ok(result.items.into_iter().find(|todo| todo.id == id).map(|todo| todo.title))
+}
+
+fn create_todo_with_id(input: CreateTodoInput, id: String, source: &str) -> Result<TodoState, String> {
     let _guard = TODO_WRITE_LOCK
         .lock()
         .map_err(|_| "Todo storage lock is poisoned")?;
@@ -393,6 +419,11 @@ pub async fn create_todo(input: CreateTodoInput) -> Result<TodoState, String> {
     let due_at = validate_todo_due_at(input.due_at)?;
     let project_path = normalize_optional_todo_value(input.project_path);
     let mut state = read_todo_state()?;
+    if state.items.iter().any(|todo| todo.id == id || (
+        source == "agent" && todo.status != "completed" && todo.title == title
+    )) {
+        return Ok(state);
+    }
     let now = chrono::Utc::now().to_rfc3339();
     let next_order = state
         .items
@@ -405,7 +436,7 @@ pub async fn create_todo(input: CreateTodoInput) -> Result<TodoState, String> {
         topic: normalize_todo_tags(input.topic.into_iter().collect())?
             .into_iter()
             .next(),
-        id: format!("todo_{}", uuid::Uuid::new_v4()),
+        id,
         title,
         description,
         progress: Vec::new(),
@@ -414,7 +445,7 @@ pub async fn create_todo(input: CreateTodoInput) -> Result<TodoState, String> {
         priority,
         project_path,
         due_at,
-        source: "user".to_string(),
+        source: source.to_string(),
         agent_id: None,
         session_id: None,
         created_at: now.clone(),
@@ -1808,6 +1839,45 @@ pub async fn list_project_files(
     })
     .await
     .map_err(|error| format!("Project file scan failed: {error}"))?
+}
+
+#[tauri::command]
+pub async fn ensure_personal_agent(
+    state: State<'_, AgentManagerState>,
+    cwd: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+) -> Result<Option<AgentInfo>, String> {
+    state.0.ensure_personal_agent(cwd.map(|cwd| SpawnRequest {
+        cwd,
+        model,
+        provider,
+        worktree_enabled: false,
+        parent_agent_id: None,
+        args: None,
+        depth: 0,
+    })).await
+}
+
+#[tauri::command]
+pub async fn personal_reflection_enabled(state: State<'_, AgentManagerState>) -> Result<bool, String> {
+    state.0.reflection_enabled().await
+}
+
+#[tauri::command]
+pub async fn set_personal_reflection(
+    state: State<'_, AgentManagerState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.0.set_reflection_enabled(enabled).await
+}
+
+#[tauri::command]
+pub async fn set_personal_workspace(
+    state: State<'_, AgentManagerState>,
+    cwd: String,
+) -> Result<AgentInfo, String> {
+    state.0.set_personal_workspace(&cwd).await
 }
 
 #[tauri::command]
