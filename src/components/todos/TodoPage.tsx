@@ -777,6 +777,7 @@ function TodoDateTimeline({ items, today, busy, onToggle, onOpen }: {
   const currentWeek = localDateKey(weekStart(new Date(`${today}T12:00:00`)));
   const groups = new Map<string, TodoItem[]>([[currentWeek, []]]);
   for (const todo of items) {
+    if (todo.status === "abandoned") continue;
     const date = /^\d{4}-\d{2}-\d{2}/.test(todo.dueAt ?? "") ? todo.dueAt!.slice(0, 10) : "";
     const parsed = date ? new Date(`${date}T12:00:00`) : null;
     const key = parsed && !Number.isNaN(parsed.getTime()) ? localDateKey(weekStart(parsed)) : "";
@@ -801,7 +802,7 @@ function TodoDateTimeline({ items, today, busy, onToggle, onOpen }: {
             <div className="todo-timeline-marker" aria-hidden="true" />
             <header><div><h3>{label}</h3>{date === currentWeek && <span className="todo-timeline-badge">本周</span>}</div><span>{group.length} 项</span></header>
             <div className="todo-timeline-items">{group.length === 0 && <div className="todo-timeline-week-empty">本周暂无任务</div>}{group.map((todo) => <article className="todo-timeline-item" key={todo.id}>
-              <button type="button" className={`task-status task-status-${taskState(todo)}`} disabled={busy} aria-label={`${isClosedTodo(todo) ? "重新打开" : "完成"}：${todo.title}`} onClick={() => onToggle(todo)}><span className="task-list-status-glyph" aria-hidden="true">{taskState(todo) === "completed" ? <Check size={14} /> : taskState(todo) === "abandoned" ? <Ban size={14} /> : null}</span></button>
+              <button type="button" className={`task-status task-status-${taskState(todo)}`} disabled={busy} aria-label={`${isClosedTodo(todo) ? "重新打开" : "完成"}：${todo.title}`} onClick={() => onToggle(todo)}><span className="task-list-status-glyph" aria-hidden="true">{taskState(todo) === "completed" ? <Check size={14} /> : null}</span></button>
               <button type="button" className="todo-timeline-item-main" onClick={() => onOpen(todo.id)}><strong>{todo.title}</strong><span>{date && <span>{todo.dueAt?.slice(0, 10)} 截止{todo.dueAt?.slice(0, 10) === today ? " · 今天" : ""}</span>}<span>{topicOf(todo)}</span><span>{taskState(todo) === "ready" ? "未开始" : STATE_LABEL[taskState(todo)]}</span>{todo.tags.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}</span></button>
               <ChevronRight size={16} aria-hidden="true" />
             </article>)}</div>
