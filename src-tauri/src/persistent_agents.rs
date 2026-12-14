@@ -54,6 +54,10 @@ fn directory(id: &str) -> Result<PathBuf, String> {
     directory_at(&nova_agent_dir()?, id)
 }
 
+pub(crate) fn bot_name(id: &str) -> Result<String,String> {
+    Ok(read_profile(&directory(id)?)?.name)
+}
+
 fn read_profile(dir: &Path) -> Result<PersistentAgent, String> {
     let content = std::fs::read_to_string(dir.join("profile.json")).map_err(|e| e.to_string())?;
     let mut profile: PersistentAgent = serde_json::from_str(&content).map_err(|e| e.to_string())?;
@@ -248,6 +252,7 @@ pub async fn delete_bot_with_manager(manager: &crate::agent_manager::AgentManage
         }
     }
     let _guard = PROFILE_LOCK.lock().map_err(|e| e.to_string())?;
+    crate::scheduled_tasks::proactive::remove(id)?;
     std::fs::remove_dir_all(directory(id)?).map_err(|e| e.to_string())
 }
 

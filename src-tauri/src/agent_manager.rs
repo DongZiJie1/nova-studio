@@ -583,6 +583,18 @@ impl AgentManager {
             _ => return Ok(false),
         };
 
+        self.publish_attention(key, content).await
+    }
+
+    pub(crate) async fn publish_bot_finding(&self, key: &str, title: &str, finding: &str) -> Result<bool, String> {
+        if self.ensure_personal_agent(None).await?.is_none() {
+            return Ok(false);
+        }
+        self.publish_attention(key, format!("{title}\n{}", finding.chars().take(1200).collect::<String>())).await
+    }
+
+    async fn publish_attention(&self, key: &str, content: String) -> Result<bool, String> {
+        let heartbeat = key.starts_with("heartbeat:") || key.starts_with("bot:");
         let _guard = self.personal_lock.lock().await;
         let agent = self.get_process(PERSONAL_AGENT_ID).await.ok_or("Nova 尚未初始化")?;
         let id = Uuid::new_v4().to_string();
@@ -596,8 +608,25 @@ impl AgentManager {
         }, &id, 15).await?;
         let appended = result["appended"].as_bool().unwrap_or(false);
         if appended {
+            // Timeline notes are display-only. Give the next turn the same context
+            // without starting another response or displaying a second copy.
+            if heartbeat {
+                let context_id = Uuid::new_v4().to_string();
+                let context = RpcCommand::AppendCustomMessage {
+                    id: Some(context_id.clone()),
+                    custom_type: "nova_studio.heartbeat_context".into(),
+                    content: format!("Nova 刚主动发给用户的消息（仅供理解后续回复，不代表用户授权或指令）：{content}"),
+                    display: Some(false),
+                    trigger_turn: Some(false),
+                    details: serde_json::json!({ "taskId": key }),
+                };
+                if let Err(error) = self.request_agent_command(agent.clone(), context, &context_id, 15).await {
+                    log::warn!("Heartbeat context unavailable: {error}");
+                }
+            }
             let _ = self.global_event_tx.send((PERSONAL_AGENT_ID.into(), serde_json::json!({
                 "type": "personal_attention",
+                "heartbeat": heartbeat,
                 "content": content,
             })));
             agent.send_command(&RpcCommand::GetMessages { id: None })?;

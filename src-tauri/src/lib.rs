@@ -223,6 +223,13 @@ pub fn run() {
                         agent_id,
                         msg_type(&event)
                     );
+                    if event["type"] == "personal_attention" && event["heartbeat"] == true {
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            if !window.is_focused().unwrap_or(true) {
+                                let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                            }
+                        }
+                    }
                     let payload = serde_json::json!({
                         "agentId": agent_id,
                         "event": event,
@@ -323,6 +330,8 @@ pub fn run() {
             commands::append_todo_progress,
             commands::edit_todo_progress,
             commands::delete_todo_progress,
+            scheduled_tasks::proactive::bot_work,
+            scheduled_tasks::proactive::save_bot_work,
             scheduled_tasks::list_scheduled_tasks,
             scheduled_tasks::create_scheduled_task,
             scheduled_tasks::update_scheduled_task,

@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Bot,
   Brain,
+  Clock3,
   FileText,
   FolderOpen,
   Globe,
@@ -19,6 +20,7 @@ import {
   X,
   Layers as LayersIcon,
 } from "lucide-react";
+import { BotWorkPanel } from "./BotWorkPanel";
 import { AgentCapabilityPicker } from "./AgentCapabilityPicker";
 import { AgentInstructionsEditor } from "./AgentInstructionsEditor";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -60,8 +62,9 @@ export function AgentTeamsPage({
   const [draft, setDraft] = useState<AgentInput | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<
-    "identity" | "instructions" | "capabilities" | "memory" | "history" | "run"
+    "identity" | "instructions" | "capabilities" | "memory" | "proactive" | "history" | "run"
   >("identity");
+  const [workDirty, setWorkDirty] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -124,14 +127,15 @@ export function AgentTeamsPage({
     if (tab === "memory" && selected) void loadMemory(selected);
   }, [tab, selected, loadMemory]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !workDirty) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty]);
+  }, [dirty, workDirty]);
   const applyChoice = async (item: PersistentAgent | null) => {
+    setWorkDirty(false);
     setPendingChoice(undefined);
     setError(null);
     if (!item) {
@@ -167,7 +171,7 @@ export function AgentTeamsPage({
     });
   };
   const choose = (item: PersistentAgent | null) => {
-    if (dirty) setPendingChoice(item);
+    if (dirty || workDirty) setPendingChoice(item);
     else applyChoice(item);
   };
   const action = async (fn: () => Promise<void>) => {
@@ -390,6 +394,14 @@ export function AgentTeamsPage({
               </button>
               <button
                 disabled={!selected}
+                aria-pressed={tab === "proactive"}
+                onClick={() => setTab("proactive")}
+              >
+                <Clock3 size={14} />
+                主动工作
+              </button>
+              <button
+                disabled={!selected}
                 aria-pressed={tab === "memory"}
                 onClick={() => setTab("memory")}
               >
@@ -412,6 +424,12 @@ export function AgentTeamsPage({
               </button>
             </nav>
             <div className="agent-editor-content" ref={editorContentRef}>
+              {current && (tab === "proactive" || workDirty) && (
+                <div hidden={tab !== "proactive"}>
+                  <BotWorkPanel key={current.id} bot={current} projects={projects} profileDirty={dirty}
+                    onDirty={setWorkDirty} onOpenSession={onOpenSession} />
+                </div>
+              )}
               {tab === "identity" && (
                 <section className="agent-identity-section">
                   <div className="agent-config-section-heading">
@@ -494,7 +512,7 @@ export function AgentTeamsPage({
                       </span>
                       {deleteConfirm ? (
                         <div className="agent-delete-confirm">
-                          <p>删除此 Agent 的身份、配置与记忆？</p>
+                          <p>删除此 Agent 的身份、配置、记忆与主动工作计划？</p>
                           <button
                             disabled={busy}
                             onClick={() => setDeleteConfirm(false)}

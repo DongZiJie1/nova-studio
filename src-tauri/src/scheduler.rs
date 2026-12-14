@@ -6,7 +6,7 @@
 use crate::agent_manager::AgentManager;
 use crate::rpc_types::{AgentStatus, SpawnRequest};
 use crate::scheduled_tasks::{
-	self, begin_run, build_automation_prompt, decide_miss, finish_scheduled_fire,
+	self, proactive, begin_run, build_automation_prompt, decide_miss, finish_scheduled_fire,
 	record_missed_or_skipped, MissDecision, ScheduledTask, ScheduledTaskState,
 	MAX_CONCURRENT_FIRES, SCHEDULE_WRITE_LOCK,
 };
@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 pub struct Scheduler {
-	app: AppHandle,
+	app: Option<AppHandle>,
 	manager: Arc<AgentManager>,
 	in_flight: AtomicUsize,
 	running_tasks: tokio::sync::Mutex<HashSet<String>>,
@@ -136,13 +136,16 @@ struct RunUpdatedPayload {
 impl SchedulerHandle {
 	pub fn spawn(app: AppHandle, manager: Arc<AgentManager>) -> Self {
 		let scheduler = Arc::new(Scheduler {
-			app,
+			app: Some(app),
 			manager,
 			in_flight: AtomicUsize::new(0),
 			running_tasks: tokio::sync::Mutex::new(HashSet::new()),
 			wake: Notify::new(),
 		});
 		let handle = SchedulerHandle(scheduler);
+		if let Err(error) = proactive::recover() {
+			log::warn!("Bot work recovery failed: {error}");
+		}
 		let loop_ref = handle.clone();
 		tauri::async_runtime::spawn(async move {
 			loop_ref.run_loop().await;
@@ -175,7 +178,7 @@ impl SchedulerHandle {
 impl Scheduler {
 	async fn next_wake_delay(&self) -> std::time::Duration {
 		let max = std::time::Duration::from_secs(30);
-		let state = match scheduled_tasks::read_scheduled_task_state() {
+		let state = match proactive::all() {
 			Ok(state) => state,
 			Err(error) => {
 				log::warn!("[scheduler] unable to read schedule store: {error}");
@@ -245,7 +248,7 @@ impl Scheduler {
 			Ok(guard) => guard,
 			Err(_) => return Vec::new(),
 		};
-		let state = match scheduled_tasks::read_scheduled_task_state() {
+		let state = match proactive::all() {
 			Ok(state) => state,
 			Err(error) => {
 				log::warn!("[scheduler] read failed: {error}");
@@ -268,6 +271,11 @@ impl Scheduler {
 			};
 			let slot = parsed.with_timezone(&Local);
 			if slot > now {
+				continue;
+			}
+			if task.proactive.as_ref().is_some_and(|work| !work.active(now)) {
+				let next = scheduled_tasks::compute_next_run(&task.schedule, now);
+				let _ = record_missed_or_skipped(&task.id, "skipped", "已过主动工作时段", now, next);
 				continue;
 			}
 			match decide_miss(&task.schedule, slot, now) {
@@ -297,12 +305,12 @@ impl Scheduler {
 			Ok(guard) => guard,
 			Err(_) => return,
 		};
-		if let Ok(mut state) = scheduled_tasks::read_scheduled_task_state() {
+		if let Ok(mut state) = proactive::read_for(task_id) {
 			if let Some(task) = state.items.iter_mut().find(|t| t.id == task_id) {
 				let deferred = now + chrono::Duration::minutes(5);
 				task.next_run_at = Some(deferred.to_rfc3339());
 				task.updated_at = now.to_rfc3339();
-				let _ = scheduled_tasks::write_scheduled_task_state(&state);
+				let _ = proactive::write_for(task_id, &state);
 			}
 		}
 	}
@@ -345,13 +353,13 @@ impl Scheduler {
 			// run's agent before continuing in the same file.
 			if let Some(previous_agent) = task.last_agent_id.as_deref() {
 				if let Some(process) = self.manager.get_process(previous_agent).await {
-					if process.get_status().await == AgentStatus::Streaming && advance {
+					if process.get_status().await == AgentStatus::Streaming && (advance || task.proactive.is_some()) {
 						log::info!(
 							"[scheduler] {} session is busy in {}, retrying in 5 minutes",
 							task.id,
 							previous_agent
 						);
-						self.defer_task(&task.id, Local::now()).await;
+						if advance { self.defer_task(&task.id, Local::now()).await; }
 						return;
 					}
 					if let Err(error) = self.manager.stop(previous_agent).await {
@@ -366,6 +374,16 @@ impl Scheduler {
 				Ok(guard) => guard,
 				Err(_) => return,
 			};
+			if task.proactive.is_some() {
+				match proactive::current(&task, advance) {
+					Ok(true) => {}
+					Ok(false) => return,
+					Err(error) => {
+						log::error!("Cannot verify Bot schedule: {error}");
+						return;
+					}
+				}
+			}
 			begin_run(&task.id, now, catch_up, None, None, None, "running")
 		};
 		let (_state, run) = match begin {
@@ -376,15 +394,20 @@ impl Scheduler {
 			}
 		};
 
+		if let Some(work) = &task.proactive {
+			if let Err(error) = crate::persistent_agents::bot_name(&work.bot_id) {
+				self.mark_run_error(&task.id, &run.id, None, &error);
+				self.advance_schedule(&task.id, scheduled_slot, advance);
+				return;
+			}
+		}
 		let request = SpawnRequest {
 			cwd: task.project_path.clone(),
 			worktree_enabled: task.worktree_enabled && !reuse_session,
 			parent_agent_id: None,
 			model: task.model.clone(),
 			provider: task.provider.clone(),
-			args: reuse_file
-				.clone()
-				.map(|file| vec!["--session".to_string(), file]),
+			args: proactive::args(&task, reuse_file.clone()),
 			depth: 0,
 		};
 
@@ -413,6 +436,12 @@ impl Scheduler {
 					.set_tool_permission_mode(&agent_id, task.permission_mode.clone())
 					.await
 				{
+					if task.proactive.is_some() {
+						self.mark_run_error(&task.id, &run.id, Some(&agent_id), &error);
+						self.advance_schedule(&task.id, scheduled_slot, advance);
+						let _ = self.manager.stop(&agent_id).await;
+						return;
+					}
 					log::warn!("[scheduler] set_tool_permission_mode failed: {error}");
 				}
 				let _ = self
@@ -434,12 +463,22 @@ impl Scheduler {
 							reuse_session,
 							catch_up,
 						);
-						self.emit_fired(&task, &run.id, &agent_id, session_id.as_deref(), catch_up);
+						if task.proactive.is_none() { self.emit_fired(&task, &run.id, &agent_id, session_id.as_deref(), catch_up); }
 						self.advance_schedule(&task.id, scheduled_slot, advance);
 						self.emit_changed();
 						let mut outcome = RunOutcome::default();
+						let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1800);
 						loop {
-							match events.recv().await {
+							let event = if task.proactive.is_some() {
+								match tokio::time::timeout_at(deadline, events.recv()).await {
+									Ok(event) => event,
+									Err(_) => {
+										outcome.error = Some("主动工作超过 30 分钟，已停止".into());
+										break;
+									}
+								}
+							} else { events.recv().await };
+							match event {
 								Ok(event) => {
 									if !outcome.observe(&event) { continue; }
 									break;
@@ -465,16 +504,24 @@ impl Scheduler {
 								self.emit_run_updated(&task.id, &run.id, "completed", Some(agent_id.clone()), None);
 							}
 						}
-						let attention = outcome.summary;
+						let attention = if task.proactive.is_some() {
+							outcome.summary.as_deref().and_then(|value| proactive::report(&task, value)).map(str::to_string)
+						} else { outcome.summary };
 						if let Some(summary) = attention {
 							let manager = self.manager.clone();
-							let key = format!("schedule:{}", run.id);
+							let key = format!("{}:{}", if task.proactive.is_some() { "bot" } else { "schedule" }, run.id);
+							let direct = task.proactive.as_ref().is_some_and(|w| w.report == proactive::Report::Direct);
 							let event = serde_json::json!({
 								"kind": "scheduled_task", "title": task.title,
 								"summary": summary.chars().take(2000).collect::<String>(),
 							});
 							tauri::async_runtime::spawn(async move {
-								if let Err(error) = manager.evaluate_attention(&key, event).await {
+								let result = if direct {
+									manager.publish_bot_finding(&key, &task.title, &summary).await
+								} else {
+									manager.evaluate_attention(&key, event).await
+								};
+								if let Err(error) = result {
 									log::debug!("Scheduled attention decision skipped: {error}");
 								}
 							});
@@ -507,13 +554,16 @@ impl Scheduler {
 			let _guard = SCHEDULE_WRITE_LOCK
 				.lock()
 				.map_err(|_| "Schedule storage lock is poisoned")?;
-			let state = scheduled_tasks::read_scheduled_task_state()?;
+			let state = proactive::read_for(task_id)?;
 			let task = state
 				.items
 				.iter()
 				.find(|t| t.id == task_id)
 				.cloned()
 				.ok_or_else(|| format!("Scheduled task not found: {task_id}"))?;
+			if task_id.starts_with("bot_") && !task.proactive.as_ref().is_some_and(|w| task_id == format!("bot_{}", w.bot_id)) {
+				return Err("Bot 身份与计划不匹配".into());
+			}
 			if task.last_run_status.as_deref() == Some("running") {
 				return Err("Scheduled task is already running".to_string());
 			}
@@ -539,7 +589,7 @@ impl Scheduler {
 		let _guard = SCHEDULE_WRITE_LOCK
 			.lock()
 			.map_err(|_| "Schedule storage lock is poisoned")?;
-		scheduled_tasks::read_scheduled_task_state()
+		proactive::read_for(task_id)
 	}
 
 	fn with_lock<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -566,7 +616,7 @@ impl Scheduler {
 		catch_up: bool,
 	) {
 		let _ = self.with_lock(|| {
-			let mut state = scheduled_tasks::read_scheduled_task_state()?;
+			let mut state = proactive::read_for(task_id)?;
 			if let Some(item) = state.items.iter_mut().find(|t| t.id == task_id) {
 				if let Some(run) = item.runs.iter_mut().find(|r| r.id == run_id) {
 					run.agent_id = Some(agent_id.to_string());
@@ -586,7 +636,7 @@ impl Scheduler {
 				}
 				item.updated_at = Local::now().to_rfc3339();
 			}
-			scheduled_tasks::write_scheduled_task_state(&state)
+			proactive::write_for(task_id, &state)
 		});
 	}
 
@@ -629,7 +679,7 @@ impl Scheduler {
 			catch_up,
 			next_run_at: task.next_run_at.clone(),
 		};
-		let _ = self.app.emit("scheduled-task-fired", &payload);
+		if let Some(app) = &self.app { let _ = app.emit("scheduled-task-fired", &payload); }
 	}
 
 	fn emit_run_updated(
@@ -647,13 +697,13 @@ impl Scheduler {
 			agent_id,
 			error,
 		};
-		let _ = self.app.emit("scheduled-task-run-updated", &payload);
+		if let Some(app) = &self.app { let _ = app.emit("scheduled-task-run-updated", &payload); }
 	}
 
 	fn emit_changed(&self) {
-		let _ = self
-			.app
-			.emit("scheduled-tasks-changed", serde_json::json!({ "revisionHint": true }));
+		if let Some(app) = &self.app {
+			let _ = app.emit("scheduled-tasks-changed", serde_json::json!({ "revisionHint": true }));
+		}
 	}
 }
 
@@ -674,6 +724,7 @@ mod tests {
 
 	fn task_for_session(mode: &str, file: Option<String>) -> ScheduledTask {
 		ScheduledTask {
+			proactive: None,
 			id: "sch_test".into(),
 			title: "t".into(),
 			prompt: "p".into(),
@@ -780,3 +831,6 @@ mod tests {
 		assert_eq!(outcome.error.as_deref(), Some("No API key"));
 	}
 }
+
+#[cfg(test)]
+mod bot_work_tests;

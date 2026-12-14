@@ -4,6 +4,8 @@
 //! their own permission mode and run state, deliberately not merged into
 //! `todos.json` (product: 自动化与普通待办必须使用不同的权限和运行状态).
 
+pub(crate) mod proactive;
+
 use crate::commands::{nova_agent_dir, write_private_json};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime};
 use cron::Schedule;
@@ -76,6 +78,8 @@ pub struct ScheduledRun {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledTask {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub proactive: Option<proactive::Work>,
 	pub id: String,
 	pub title: String,
 	pub prompt: String,
@@ -172,7 +176,10 @@ pub fn scheduled_tasks_path() -> Result<PathBuf, String> {
 }
 
 pub fn read_scheduled_task_state() -> Result<ScheduledTaskState, String> {
-	let path = scheduled_tasks_path()?;
+	read_at(scheduled_tasks_path()?)
+}
+
+fn read_at(path: PathBuf) -> Result<ScheduledTaskState, String> {
 	if !path.exists() {
 		return Ok(ScheduledTaskState {
 			version: 1,
@@ -188,7 +195,10 @@ pub fn read_scheduled_task_state() -> Result<ScheduledTaskState, String> {
 }
 
 pub fn write_scheduled_task_state(state: &ScheduledTaskState) -> Result<(), String> {
-	let path = scheduled_tasks_path()?;
+	write_at(scheduled_tasks_path()?, state)
+}
+
+fn write_at(path: PathBuf, state: &ScheduledTaskState) -> Result<(), String> {
 	let directory = path
 		.parent()
 		.ok_or("Unable to locate scheduled-tasks directory")?;
@@ -496,6 +506,9 @@ pub fn build_automation_prompt(task: &ScheduledTask, planned_at: Option<&str>) -
 	sections.push(
 		"执行要求：\n1. 按任务说明独立完成工作，不要等待用户补充。\n2. 先参考上次运行摘要，避免重复已经完成的工作，聚焦新增、变化和待核实的信息。\n3. 完成后总结实际完成的内容、验证结果和仍需处理的问题；缺少证据时不要声称完成。\n4. 结尾用一段简短总结收尾，并用 <run_summary> 与 </run_summary> 包住这段总结；它会保存为下次运行的上文摘要，请控制在 2000 字符以内。\n5. 这是自动化运行，不需要更新普通待办。".to_string(),
 	);
+	if task.proactive.is_some() {
+		sections.push(proactive::INSTRUCTIONS.into());
+	}
 	sections.join("\n\n")
 }
 
@@ -564,6 +577,7 @@ pub fn create_scheduled_task_state(
 	let session_mode = normalize_session_mode(input.session_mode)?;
 	let mut state = read_scheduled_task_state()?;
 	let mut task = ScheduledTask {
+		proactive: None,
 		id: format!("sch_{}", uuid::Uuid::new_v4()),
 		title,
 		prompt,
@@ -721,7 +735,7 @@ pub fn begin_run(
 	session_id: Option<String>,
 	status: &str,
 ) -> Result<(ScheduledTaskState, ScheduledRun), String> {
-	let mut state = read_scheduled_task_state()?;
+	let mut state = proactive::read_for(task_id)?;
 	let task = state
 		.items
 		.iter_mut()
@@ -750,7 +764,7 @@ pub fn begin_run(
 		task.missed_count = task.missed_count.saturating_add(0);
 	}
 	task.updated_at = now.to_rfc3339();
-	write_scheduled_task_state(&state)?;
+	proactive::write_for(task_id, &state)?;
 	Ok((state, run))
 }
 
@@ -761,7 +775,7 @@ pub fn finish_scheduled_fire(
 	now: DateTime<Local>,
 	advance: bool,
 ) -> Result<ScheduledTaskState, String> {
-	let mut state = read_scheduled_task_state()?;
+	let mut state = proactive::read_for(task_id)?;
 	let task = state
 		.items
 		.iter_mut()
@@ -780,7 +794,7 @@ pub fn finish_scheduled_fire(
 		}
 	}
 	task.updated_at = now.to_rfc3339();
-	write_scheduled_task_state(&state)?;
+	proactive::write_for(task_id, &state)?;
 	Ok(state)
 }
 
@@ -789,7 +803,7 @@ pub fn record_scheduled_run_result_state(
 	now: DateTime<Local>,
 ) -> Result<ScheduledTaskState, String> {
 	validate_run_status(&input.status)?;
-	let mut state = read_scheduled_task_state()?;
+	let mut state = proactive::read_for(&input.task_id)?;
 	let task = state
 		.items
 		.iter_mut()
@@ -813,7 +827,7 @@ pub fn record_scheduled_run_result_state(
 	if input.status == "missed" {
 		task.missed_count = task.missed_count.saturating_add(1);
 	}
-	write_scheduled_task_state(&state)?;
+	proactive::write_for(&input.task_id, &state)?;
 	Ok(state)
 }
 
@@ -824,7 +838,7 @@ pub fn record_missed_or_skipped(
 	now: DateTime<Local>,
 	next: Option<DateTime<Local>>,
 ) -> Result<ScheduledTaskState, String> {
-	let mut state = read_scheduled_task_state()?;
+	let mut state = proactive::read_for(task_id)?;
 	let task = state
 		.items
 		.iter_mut()
@@ -854,7 +868,7 @@ pub fn record_missed_or_skipped(
 	} else {
 		task.next_run_at = next.map(|dt| dt.to_rfc3339());
 	}
-	write_scheduled_task_state(&state)?;
+	proactive::write_for(task_id, &state)?;
 	Ok(state)
 }
 
@@ -1108,6 +1122,7 @@ mod scheduled_task_tests {
 	#[test]
 	fn serializes_camel_case_fields() {
 		let task = ScheduledTask {
+			proactive: None,
 			id: "sch_1".into(),
 			title: "t".into(),
 			prompt: "p".into(),
@@ -1180,6 +1195,7 @@ mod scheduled_task_tests {
 
 	fn prompt_task() -> ScheduledTask {
 		ScheduledTask {
+			proactive: None,
 			id: "sch_prompt".into(),
 			title: "调研".into(),
 			prompt: "调研 RL 岗位".into(),
