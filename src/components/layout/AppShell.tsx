@@ -1,6 +1,7 @@
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import "./glacier-glass.css";
+import { HeartbeatControls } from "../schedules/HeartbeatControls";
 import { GlassWalkersBackground } from "./GlassWalkersBackground";
 import { Background } from "./Background";
 import { resizeComposerTextarea } from "./composer-resize";
@@ -3088,7 +3089,11 @@ export function AppShell() {
           {todosOpen && <TodoPage projects={projects} onRunTodo={handleRunTodo} onOpenSession={(todo) => { if (todo.agentId) handleSelectAgent(todo.agentId); }} />}
           {schedulesOpen && (
             <div className="personal-attention-bar">
-              <div><h2>主动关注</h2><p>Nova 会判断定时结果和外部事件是否值得提醒。每日回顾还可以为你已承诺的事项建立待办。</p></div>
+              <div>
+                <h2>主动关注</h2>
+                <p>定时结果和外部事件由 Nova 判断是否提醒。每日回顾可为已承诺的事项建立待办。</p>
+                <HeartbeatControls />
+              </div>
               <button type="button" role="switch" aria-checked={reflectionEnabled === true}
                 disabled={reflectionEnabled === null || reflectionSaving} onClick={() => void toggleReflection()}>
                 每日回顾

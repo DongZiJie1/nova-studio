@@ -67,6 +67,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                if let Some(manager) = window.try_state::<AgentManagerState>() {
+                    manager.0.wake_inbox();
+                }
+            }
             #[cfg(desktop)]
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -238,6 +243,18 @@ pub fn run() {
                 }
             });
 
+            let curator = manager.clone();
+            tauri::async_runtime::spawn(async move { curator.inbox_loop().await });
+            let heartbeat_manager = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if let Err(error) = heartbeat_manager.heartbeat().await {
+                        log::warn!("Nova heartbeat failed: {error}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(14 * 60)).await;
+                }
+            });
             let reflection_manager = manager.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -269,6 +286,11 @@ pub fn run() {
             persistent_agents::archive_persistent_agent_memory,
             commands::ensure_personal_agent,
             commands::set_personal_workspace,
+            agent_manager::inbox::inbox_status,
+            agent_manager::inbox::curate_inbox,
+            agent_manager::inbox::dismiss_inbox_item,
+            agent_manager::heartbeat::heartbeat_settings,
+            agent_manager::heartbeat::save_heartbeat,
             commands::personal_reflection_enabled,
             commands::set_personal_reflection,
             commands::spawn_agent,

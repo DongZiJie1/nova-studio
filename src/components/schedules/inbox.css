@@ -1,0 +1,34 @@
+.inbox-actions, .inbox-page nav, .inbox-meta, .inbox-item footer, .inbox-back {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inbox-actions { flex-wrap: wrap; }
+.inbox-page nav { margin: 8px 32px 16px; border-bottom: 1px solid var(--todo-border); overflow-x: auto; }
+.inbox-page nav button, .inbox-back, .inbox-item footer button {
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.inbox-page nav button { padding: 10px 8px; border-bottom: 2px solid transparent; }
+.inbox-page nav button[aria-pressed="true"] { color: var(--color-text-primary); border-color: var(--color-accent-start); }
+.inbox-page nav span { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.inbox-item, .inbox-empty { padding: 16px 18px; border: 1px solid var(--todo-border); background: var(--todo-film); border-radius: 14px; }
+.inbox-empty { display: grid; justify-items: center; gap: 14px; padding: 48px; }
+.inbox-hint, .inbox-meta, .inbox-item footer, .inbox-item details, .inbox-empty {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.inbox-hint { padding: 0 32px 8px; margin: 0; }
+.inbox-meta { flex-wrap: wrap; overflow-wrap: anywhere; }
+.inbox-meta time { margin-left: auto; }
+.inbox-meta strong, .inbox-item footer button:hover { color: var(--color-accent-start); }
+.inbox-item p { margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
+.inbox-item footer { justify-content: space-between; }
+.inbox-item summary { cursor: pointer; margin-bottom: 6px; }
+.inbox-page button:disabled { opacity: .55; cursor: default; }

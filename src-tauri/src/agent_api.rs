@@ -2015,6 +2015,8 @@ struct PersonalEvent {
     id: String,
     source: String,
     text: String,
+    #[serde(default)]
+    urgent: bool,
 }
 
 /// The external bridge has a separate credential and can submit event data only.
@@ -2033,16 +2035,10 @@ async fn personal_event(
         return Err(api_error(StatusCode::BAD_REQUEST, "invalid_event", "Invalid event size or empty field", None));
     }
     let key = serde_json::to_string(&(event.source.as_str(), event.id.as_str())).unwrap_or_default();
-    let processing = tokio::spawn(async move {
-        state.manager.evaluate_attention(&format!("external:{key}"), serde_json::json!({
-            "kind": "external", "source": event.source, "text": event.text,
-        })).await
-    });
-    let published = processing.await.map_err(|error| {
-        api_error(StatusCode::INTERNAL_SERVER_ERROR, "event_error", error.to_string(), None)
-    })?.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, "event_error", error, None))?;
-
-    Ok(Json(serde_json::json!({ "published": published })))
+    let queued = state.manager.enqueue(&format!("external:{key}"), serde_json::json!({
+        "kind": "external", "source": event.source, "text": event.text, "urgent": event.urgent,
+    })).map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, "event_error", error, None))?;
+    Ok(Json(serde_json::json!({ "queued": queued, "published": false })))
 }
 
 #[derive(Serialize)]

@@ -104,7 +104,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
         </div>
         <div className="bot-work-row">
           <label>汇报方式<select value={work.report} onChange={(e) => change({ report: e.target.value as Work["report"] })}>
-            <option value="nova">交给 Nova 判断</option><option value="direct">直接发到 Nova 对话</option>
+            <option value="nova">交给 Nova 判断</option><option value="direct">优先整理</option>
             <option value="record">仅记录</option>
           </select></label>
           <label>工作目录<select value={projectPath} onChange={(e) => setDraft({ ...draft, projectPath: e.target.value })}>
@@ -118,7 +118,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
           })}><FolderOpen size={16} /></button>
         </div>
         <p>使用已保存的 Bot 身份和工具，按本地时间从开始时刻唤醒，结束时刻不再启动。Studio 需保持运行，每轮消耗模型额度，最长 30 分钟。需要授权的工具仍会询问。</p>
-        {work.report !== "record" && <p>首次使用前请先和 Nova 对话。汇报独立于「主动联系」的免打扰时间与每日额度。</p>}
+        {work.report !== "record" && <p>首次使用前请先和 Nova 对话。新发现进入主动消息中心，优先整理可提前唤醒 Nova，仍遵循统一的推送时段和额度。</p>}
         {job && (goal.trim() !== job.prompt || projectPath !== job.projectPath) &&
           <p>更改目标或目录将重新开始工作，清空本计划的运行记录。</p>}
         <div className="bot-work-actions">
@@ -136,7 +136,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
       {job?.runs.map((run) => <article key={run.id}>
         <strong>{status[run.status]}</strong> · {new Date(run.startedAt).toLocaleString()}
         {run.agentId && <button onClick={() => onOpenSession(run.agentId!)}>查看会话</button>}
-        <p>{run.error || run.summary?.replace(/<\/?finding>/g, "")}</p>
+        <p>{run.error || run.summary?.replace(/<\/?finding>|<scores>[^<]*<\/scores>/g, "")}</p>
       </article>)}
     </section>
   );

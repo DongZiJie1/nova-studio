@@ -17686,3 +17686,23 @@ summary.analysis-step-row:focus-visible {
 .worker-task-instruction[open] .worker-task-expand svg { transform: rotate(180deg); }
 .worker-task-full { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--color-accent-start) 20%, transparent); }
 .worker-task-instruction summary:focus-visible { outline: 2px solid var(--color-accent-start); outline-offset: 4px; border-radius: 4px; }
+
+.heartbeat-controls,
+.heartbeat-controls form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.heartbeat-controls { margin-top: 10px; }
+.heartbeat-controls input {
+  width: 240px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-glass);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--surface-control);
+  font-size: 12px;
+}
+.heartbeat-controls button:disabled { opacity: 0.5; cursor: default; }

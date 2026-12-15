@@ -15,10 +15,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     Object.assign(data, { sessionFile, sessionId: command.sessionId,
       persistentAgentId: command.persistentAgentId, personalTimeline: agentId === "agent-nova-personal" });
   }
+  if (type === "get_state") data.isStreaming = false;
   if (type === "append_custom_message") data.appended = true;
   send({ type: "response", success: true, id, command: type, data });
   if (type === "prompt") {
-    const text = agentId.startsWith("temporary-")
+    const batch = command.message.includes("Curator") ? JSON.parse(command.message.split("\n").at(-1)) : null;
+    const text = batch ? JSON.stringify({
+      messages: [{ ids: batch.items.map((i) => i.id), text: "Nova 整合后的消息" }],
+      discard: [], defer: [],
+    }) : agentId.startsWith("temporary-")
       ? JSON.stringify({ decision: "notify", text: "Nova 筛选后的消息" })
       : "<run_summary><finding>新发现 https://example.org/release</finding>已检查</run_summary>";
     send({ type: "message_start", message: {role: "assistant"} });

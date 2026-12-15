@@ -27,6 +27,19 @@ export function ensurePersonalAgent(cwd?: string, model?: string, provider?: str
   return invoke("ensure_personal_agent", { cwd, model, provider });
 }
 
+export interface HeartbeatSettings {
+  enabled: boolean;
+  repository: string;
+}
+
+export function getHeartbeat(): Promise<HeartbeatSettings> {
+  return invoke("heartbeat_settings");
+}
+
+export function saveHeartbeat(settings: HeartbeatSettings): Promise<void> {
+  return invoke("save_heartbeat", { settings });
+}
+
 export function getPersonalReflection(): Promise<boolean> {
   return invoke("personal_reflection_enabled");
 }

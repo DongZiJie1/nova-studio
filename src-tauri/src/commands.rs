@@ -193,6 +193,15 @@ fn todo_path() -> Result<PathBuf, String> {
     Ok(nova_agent_dir()?.join("todos.json"))
 }
 
+pub(crate) fn heartbeat_todos() -> Result<Vec<serde_json::Value>, String> {
+    Ok(read_todo_state()?.items.into_iter()
+        .filter(|item| matches!(item.status.as_str(), "pending" | "in_progress"))
+        .map(|item| serde_json::json!({
+            "id": item.id, "title": item.title.chars().take(120).collect::<String>(),
+            "due": item.due_at, "priority": item.priority, "updated": item.updated_at
+        })).collect())
+}
+
 fn read_todo_state() -> Result<TodoState, String> {
     let path = todo_path()?;
     if !path.exists() {

@@ -111,7 +111,11 @@ async fn isolated_bot_scheduler_roundtrip() {
         .await
         .unwrap()
     }
-    assert!(notice(&mut events).await.contains("新发现"));
+    let queue = || -> Value {
+        serde_json::from_slice(&std::fs::read(Path::new(&dir).join("inbox.json")).unwrap()).unwrap()
+    };
+    assert_eq!(queue()["items"][0]["status"], "pending");
+    assert!(queue()["items"][0]["event"]["urgent"] == true);
     let slot = DateTime::parse_from_rfc3339(first.next_run_at.as_ref().unwrap())
         .unwrap()
         .with_timezone(&Local);
@@ -131,9 +135,18 @@ async fn isolated_bot_scheduler_roundtrip() {
     assert!(record.session_file.is_none() && record.runs.is_empty());
     fire(record).await.unwrap();
     assert!(load().runs[0].summary.as_ref().unwrap().contains("新发现"));
+    assert_eq!(queue()["items"].as_array().unwrap().len(), 1);
     let nova = save(input("岗位", "nova", true)).unwrap();
     fire(nova).await.unwrap();
-    assert_eq!(notice(&mut events).await, "Nova 筛选后的消息");
+    assert_eq!(queue()["items"].as_array().unwrap().len(), 2);
+    assert_eq!(manager.curate(true, true).await.unwrap(), 1);
+    assert_eq!(notice(&mut events).await, "Nova 整合后的消息");
+    assert_eq!(manager.curate(true, true).await.unwrap(), 0);
+    assert!(queue()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["status"] == "sent"));
     let calls: Vec<Value> = std::fs::read_to_string(Path::new(&dir).join("rpc.jsonl"))
         .unwrap()
         .lines()
@@ -144,7 +157,7 @@ async fn isolated_bot_scheduler_roundtrip() {
             .iter()
             .filter(|c| c["customType"] == "nova_studio.attention")
             .count(),
-        2
+        1
     );
     assert!(calls.iter().any(|c| c["persistentAgentId"] == bot
         && c["sessionPath"] == first.session_file.as_ref().unwrap().as_str()));

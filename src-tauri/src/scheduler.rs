@@ -504,27 +504,22 @@ impl Scheduler {
 								self.emit_run_updated(&task.id, &run.id, "completed", Some(agent_id.clone()), None);
 							}
 						}
+						let scores = task.proactive.as_ref().and_then(|_| outcome.summary.as_deref().and_then(proactive::scores));
 						let attention = if task.proactive.is_some() {
 							outcome.summary.as_deref().and_then(|value| proactive::report(&task, value)).map(str::to_string)
 						} else { outcome.summary };
 						if let Some(summary) = attention {
-							let manager = self.manager.clone();
-							let key = format!("{}:{}", if task.proactive.is_some() { "bot" } else { "schedule" }, run.id);
-							let direct = task.proactive.as_ref().is_some_and(|w| w.report == proactive::Report::Direct);
+							let kind = if task.proactive.is_some() { "bot" } else { "scheduled_task" };
+							let priority = task.proactive.as_ref().is_some_and(|w| w.report == proactive::Report::Direct)
+								|| scores.as_ref().is_some_and(|s| s.urgency == 5);
 							let event = serde_json::json!({
-								"kind": "scheduled_task", "title": task.title,
+								"kind": kind, "title": task.title, "urgent": priority, "scores": scores,
+								"botId": task.proactive.as_ref().map(|w| &w.bot_id),
 								"summary": summary.chars().take(2000).collect::<String>(),
 							});
-							tauri::async_runtime::spawn(async move {
-								let result = if direct {
-									manager.publish_bot_finding(&key, &task.title, &summary).await
-								} else {
-									manager.evaluate_attention(&key, event).await
-								};
-								if let Err(error) = result {
-									log::debug!("Scheduled attention decision skipped: {error}");
-								}
-							});
+							if let Err(error) = self.manager.enqueue(&format!("{kind}:{}", run.id), event) {
+								log::error!("Could not queue discovery: {error}");
+							}
 						}
 
 						// Fire-and-forget runs must not keep an idle runtime alive
