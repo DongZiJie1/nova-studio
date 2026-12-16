@@ -4,6 +4,7 @@ import type { ChatMessage as ChatMessageData, ToolCall } from "../../stores/agen
 import type { AgentAvatarId } from "../../lib/agent-avatars";
 import { NovaAvatarImage } from "../common/NovaAvatarImage";
 import { useSettingsStore } from "../../stores/settings-store";
+import { formatMessageTime } from "./message-time.ts";
 import { Markdown } from "./Markdown";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
@@ -109,13 +110,6 @@ function UserAvatar() {
   </div>;
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export function ToolCallList({ tools }: { tools: ToolCall[] }) {
   const grouped = tools.length > 4;
   const [expanded, setExpanded] = useState(false);
@@ -188,14 +182,18 @@ export const ChatMessage = memo(function ChatMessage({
   fileChanges?: TurnFileChange[];
 }) {
   const [copied, setCopied] = useState(false);
-  if (message.role === "notice") {
+  if (message.role === "notice" && !message.proactive) {
     const isError = /^(?:Error:|错误[:：]|失败[:：])/i.test(message.content.trim());
     // System-level remark about the session (e.g. a turn stopped by the runtime limit).
     return (
       <div className="msg-row msg-row-special">
         <div className={`msg-notice ${isError ? "msg-notice-error" : ""}`} role="status">
           <Info size={13} />
-          <span>{message.authorLabel && <strong>{message.authorLabel} · </strong>}{message.content}</span>
+          <span>
+            {message.authorLabel && <strong>{message.authorLabel} · </strong>}
+            <span style={{ whiteSpace: "nowrap", fontWeight: 400 }}>{formatMessageTime(message.timestamp)}</span>
+            {" · "}{message.content}
+          </span>
         </div>
       </div>
     );
@@ -228,9 +226,9 @@ export const ChatMessage = memo(function ChatMessage({
         </div>
       )}
       <div className="msg-column">
-        <div className="msg-meta">
+        <div className="msg-meta" style={message.proactive ? { flexWrap: "wrap", overflowWrap: "anywhere" } : undefined}>
           <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
-          <span className="msg-time">{formatTime(message.timestamp)}</span>
+          <span className="msg-time">{formatMessageTime(message.timestamp)}</span>
         </div>
         {isUser && message.attachments && message.attachments.length > 0 && (
           <div className="msg-attachments" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>

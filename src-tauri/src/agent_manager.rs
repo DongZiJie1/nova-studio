@@ -573,14 +573,14 @@ impl AgentManager {
         tokio::fs::write(path, &today).await.map_err(|error| error.to_string())
     }
 
-    async fn publish_attention(&self, key: &str, content: String) -> Result<bool, String> {
+    async fn publish_attention(&self, key: &str, content: String, timeline: String) -> Result<bool, String> {
         let _guard = self.personal_lock.lock().await;
         let agent = self.get_process(PERSONAL_AGENT_ID).await.ok_or("Nova 尚未初始化")?;
         let id = Uuid::new_v4().to_string();
         let result = self.request_agent_command(agent.clone(), RpcCommand::AppendCustomMessage {
             id: Some(id.clone()),
             custom_type: "nova_studio.attention".into(),
-            content: content.clone(),
+            content: timeline,
             display: Some(true),
             trigger_turn: Some(false),
             details: serde_json::json!({ "taskId": key }),

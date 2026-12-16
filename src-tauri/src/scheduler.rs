@@ -514,6 +514,7 @@ impl Scheduler {
 								|| scores.as_ref().is_some_and(|s| s.urgency == 5);
 							let event = serde_json::json!({
 								"kind": kind, "title": task.title, "urgent": priority, "scores": scores,
+								"botName": task.proactive.as_ref().and_then(|w| crate::persistent_agents::bot_name(&w.bot_id).ok()),
 								"botId": task.proactive.as_ref().map(|w| &w.bot_id),
 								"summary": summary.chars().take(2000).collect::<String>(),
 							});

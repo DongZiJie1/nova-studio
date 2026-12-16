@@ -9,6 +9,30 @@ use std::collections::HashSet;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+// The timeline persists only text. Keep the byline readable in older clients too.
+fn report_text<'a>(events: impl Iterator<Item = &'a Value>, text: &str) -> String {
+    let mut sources = Vec::new();
+    for event in events {
+        let source = if event["kind"] == "bot" {
+            let name = event["botName"].as_str()
+                .or_else(|| event["title"].as_str()?.strip_suffix(" · 主动工作"))
+                .or_else(|| event["botId"].as_str())
+                .unwrap_or("未知 Bot");
+            name.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            "Nova".to_string()
+        };
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    if sources.is_empty() || sources == ["Nova"] {
+        text.to_owned()
+    } else {
+        format!("【Bot 汇报 · {}】\n\n{text}", sources.join("、"))
+    }
+}
+
 const LIMIT: usize = 3;
 const BATCH: usize = 16;
 const HALF_HOUR: i64 = 1800;
@@ -496,7 +520,8 @@ impl AgentManager {
                 continue;
             }
             // An already-appended timeline key is also a successful acknowledgement.
-            self.publish_attention(&message.id, message.text.clone())
+            let timeline = report_text(batch.iter().map(|item| &item.event), &message.text);
+            self.publish_attention(&message.id, message.text.clone(), timeline)
                 .await?;
             self.inbox_access(true, |q| {
                 q.outbox.retain(|m| m.id != message.id);
@@ -552,6 +577,17 @@ pub(crate) fn dismiss_inbox_item(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn source_byline_matches_only_contributing_events() {
+        let events = [
+            serde_json::json!({"kind":"bot","botName":"岗位助手"}),
+            serde_json::json!({"kind":"bot","title":"博客观察员 · 主动工作"}),
+            serde_json::json!({"kind":"stalled"}),
+        ];
+        assert_eq!(super::report_text(events.iter(), "正文"), "【Bot 汇报 · 岗位助手、博客观察员、Nova】\n\n正文");
+        assert_eq!(super::report_text(events[2..].iter(), "提醒"), "提醒");
+    }
+
     use super::*;
     use chrono::TimeZone;
 

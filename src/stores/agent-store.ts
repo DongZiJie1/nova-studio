@@ -1,3 +1,4 @@
+import { attentionMessage } from "./attention-message";
 import { create } from "zustand";
 import type { ModelCatalog } from "../lib/tauri-bridge";
 import type {
@@ -63,6 +64,7 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   sourceAgentId?: string;
   authorLabel?: string;
+  proactive?: boolean;
 }
 
 export interface AgentState {
@@ -346,8 +348,7 @@ function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<strin
         id: stableId(message.entryId, timestamp),
         entryId: message.entryId,
         role: "notice",
-        authorLabel: "Nova · 主动关注",
-        content: messageText(message),
+        ...attentionMessage(messageText(message)),
         timestamp,
       });
       continue;

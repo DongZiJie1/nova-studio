@@ -159,6 +159,8 @@ async fn isolated_bot_scheduler_roundtrip() {
             .count(),
         1
     );
+    assert!(calls.iter().any(|c| c["customType"] == "nova_studio.attention"
+        && c["content"] == "【Bot 汇报 · 观察员】\n\nNova 整合后的消息"));
     assert!(calls.iter().any(|c| c["persistentAgentId"] == bot
         && c["sessionPath"] == first.session_file.as_ref().unwrap().as_str()));
     assert!(calls.iter().any(
