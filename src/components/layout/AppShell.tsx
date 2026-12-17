@@ -2,6 +2,7 @@ import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMem
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import "./glacier-glass.css";
 import { HeartbeatControls } from "../schedules/HeartbeatControls";
+import { PixelWaveEffect } from "./PixelWaveEffect";
 import { GlassWalkersBackground } from "./GlassWalkersBackground";
 import { Background } from "./Background";
 import { resizeComposerTextarea } from "./composer-resize";
@@ -3590,7 +3591,7 @@ export function AppShell() {
               <div
                 className={`nova-input${isDragOver ? " nova-input-dragover" : ""}`}
               >
-                <img className="nova-input-lulu" src="/images/composer-lulu.webp" alt="" draggable={false} />
+                <PixelWaveEffect active={isSending || activeAgent?.status === "streaming"} />
                 {/* Attachment previews */}
                 {pendingAttachments.length > 0 && (() => {
                   const MAX_VISIBLE = 6; // ~2 rows of 3

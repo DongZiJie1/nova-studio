@@ -1,24 +1,10 @@
 import { memo, useEffect, useRef } from "react";
 
 const wave = {
-  pixel: 3,
-  gap: 1.2,
-  canvasHeight: 27,
-  peakHeight: 21,
-  maxHeight: 24,
-  heartbeatMs: 1150,
+  pitch: 3,
+  depth: 11,
   fadeInMs: 300,
   fadeOutMs: 400,
-  bloom: 1.6,
-  spectrum: [
-    [76, 255, 198],
-    [69, 228, 255],
-    [137, 207, 255],
-    [204, 177, 255],
-    [255, 153, 216],
-    [255, 100, 179],
-    [255, 176, 84],
-  ],
 } as const;
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
@@ -32,63 +18,63 @@ function noise(seed: number) {
   return value - Math.floor(value);
 }
 
-function pixelBrightness(column: number, row: number, time: number) {
-  const seed = column * 127.1 + row * 311.7;
-  const clock = time * (3 + 3 * noise(seed)) + noise(seed + 37) * 13;
-  const step = Math.floor(clock);
-  const from = noise(seed + step * 74.7);
-  const to = noise(seed + (step + 1) * 74.7);
-  return from + (to - from) * smooth(clock - step);
+// Fold the rounded rectangle into quadrants. Distance along the edge keeps
+// the highlights moving at the same speed on straight sections and corners.
+function buildGrid(width: number, height: number, radius: number) {
+  const cells = [];
+  const columns = Math.round(width / wave.pitch);
+  const rows = Math.round(height / wave.pitch);
+  const r = Math.min(radius, width / 2, height / 2);
+  const horizontal = width / 2 - r;
+  const vertical = height / 2 - r;
+  const quarter = horizontal + Math.PI * r / 2 + vertical;
+
+  for (let j = 0; j < rows; j++) {
+    const y = (j + 0.5) * height / rows;
+    const dy = Math.abs(y - height / 2) - vertical;
+    for (let i = 0; i < columns; i++) {
+      const x = (i + 0.5) * width / columns;
+      const dx = Math.abs(x - width / 2) - horizontal;
+      const depth = r - (dx > 0 && dy > 0 ? Math.hypot(dx, dy) : Math.max(dx, dy));
+      if (depth < 0 || depth > wave.depth) continue;
+
+      let arc = dx <= 0 ? horizontal + dx
+        : dy <= 0 ? quarter - vertical - dy
+        : horizontal + r * Math.atan2(dx, dy);
+      if (y > height / 2) arc = 2 * quarter - arc;
+      if (x < width / 2) arc = 4 * quarter - arc;
+      const seed = i * 127.1 + j * 311.7;
+      cells.push({ x, y, depth, position: arc / (4 * quarter), phase: noise(seed) * 6.28, speed: 4 + noise(seed + 1) * 7 });
+    }
+  }
+  return cells;
 }
 
-function paint(ctx: CanvasRenderingContext2D, width: number, density: number, elapsed: number, strength: number) {
-  const { canvas } = ctx;
+function paint(ctx: CanvasRenderingContext2D, cells: ReturnType<typeof buildGrid>, density: number, elapsed: number, strength: number) {
   const time = elapsed / 1000;
-  const beat = (elapsed % wave.heartbeatMs) / wave.heartbeatMs;
-  const contraction = Math.exp(-(((beat - 0.19) / 0.065) ** 2));
-  const rebound = Math.exp(-(((beat - 0.35) / 0.085) ** 2));
-  const heartbeat = contraction + 0.52 * rebound;
-  const height = (14 + (wave.peakHeight - 14) * heartbeat) * strength;
-  const pitch = wave.pixel + wave.gap;
-  const size = Math.max(1, Math.round(wave.pixel * density));
+  const travel = time / 2.6 + 0.18 + 0.012 * Math.sin(time * 4);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  for (const cell of cells) {
+    const { x, y, position, depth, phase, speed } = cell;
+    const offset = position - travel;
+    const distance = offset - Math.round(offset * 2) / 2;
+    const peak = Math.exp(-((distance / 0.072) ** 2));
+    const sparkle = 0.5 + 0.5 * Math.sin(time * speed + phase);
+    const ripple = Math.sin(position * Math.PI * 32 - time * 5);
+    const intensity = peak * (0.92 + 0.08 * ripple) + 0.08 * (1 + ripple);
+    const coverage = smooth((intensity + sparkle * 0.75 - depth / wave.depth - 0.54) * 3);
+    const alpha = strength * coverage * (0.2 + 0.8 * peak) * (0.6 + 0.4 * sparkle);
+    if (alpha < 0.015) continue;
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.shadowBlur = wave.bloom * density;
-
-  const columns = Math.floor((width + wave.gap) / pitch);
-  const gridWidth = columns * pitch - wave.gap;
-  const inset = (width - gridWidth) / 2;
-  for (let column = 0; column < columns; column++) {
-    const x = inset + column * pitch;
-    const offset = (x + wave.pixel / 2) / width * 2 - 1;
-    const centerWeight = Math.exp(-3.6 * offset * offset);
-    const lightingThreshold = 0.13 + 0.49 * Math.abs(offset) ** 1.25;
-    const contour = 1 + 0.06 * Math.sin(offset * 13 + time * 1.6);
-    const envelope = (wave.pixel + height * centerWeight * contour) * (0.6 + 0.4 * strength);
-    const hue = clamp((offset + 1) / 2 + 0.035 * Math.sin(time * 0.65)) * (wave.spectrum.length - 1);
-    const index = Math.min(Math.floor(hue), wave.spectrum.length - 2);
-    const from = wave.spectrum[index];
-    const to = wave.spectrum[index + 1];
-    const mix = hue - index;
-
-    for (let row = 0; row <= (wave.maxHeight - wave.pixel) / pitch; row++) {
-      const pulse = pixelBrightness(column, row, time);
-      const crest = envelope - row * pitch;
-      const body = smooth(crest / wave.pixel);
-      const particle = 0.35 * centerWeight * smooth((crest + pitch) / pitch) * smooth((pulse - 0.75) / 0.25);
-      const lit = smooth((pulse + 0.08 * heartbeat - lightingThreshold) / 0.22);
-      const alpha = strength * Math.max(body, particle) * lit * (0.52 + 0.32 * pulse + 0.15 * heartbeat);
-      if (alpha < 0.018) continue;
-
-      const white = 0.64 * smooth((pulse - 0.7) / 0.3) * body;
-      const color = from.map((channel, i) => {
-        const base = channel + (to[i] - channel) * mix;
-        return Math.round(base + (255 - base) * white);
-      }).join(", ");
-      ctx.fillStyle = `rgba(${color}, ${alpha})`;
-      ctx.shadowColor = `rgba(${color}, ${alpha * 0.38})`;
-      ctx.fillRect(Math.round(x * density), canvas.height - size - Math.round(row * pitch * density), size, size);
-    }
+    const hue = Math.round(205 + position * 1080 - time * 312);
+    const core = smooth((peak - 0.54) * 2.5) * smooth((7 - depth) / 4);
+    const lightness = Math.round(62 + 12 * sparkle + 24 * core);
+    const size = Math.max(1, Math.round((1.5 + 0.75 * intensity) * density));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = `hsl(${hue}, 98%, ${lightness}%)`;
+    ctx.shadowBlur = peak > 0.35 ? 4 * density : 0;
+    ctx.shadowColor = `hsla(${hue}, 100%, 66%, 0.65)`;
+    ctx.fillRect(Math.round(x * density - size / 2), Math.round(y * density - size / 2), size, size);
   }
 }
 
@@ -107,15 +93,17 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
     let frame = 0;
     let previousTime: number | undefined;
     let width = 0;
+    let height = 0;
+    let cells: ReturnType<typeof buildGrid> = [];
 
     function draw() {
       if (!canvas || !ctx || width <= 0) return;
       const density = window.devicePixelRatio || 1;
       const backingWidth = Math.max(1, Math.round(width * density));
-      const backingHeight = Math.round(wave.canvasHeight * density);
+      const backingHeight = Math.round(height * density);
       if (canvas.width !== backingWidth) canvas.width = backingWidth;
       if (canvas.height !== backingHeight) canvas.height = backingHeight;
-      paint(ctx, width, density, motion.elapsed, smooth(motion.visibility));
+      paint(ctx, cells, density, motion.elapsed, smooth(motion.visibility));
     }
 
     function tick(now: number) {
@@ -134,7 +122,7 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
       }
 
       if (reducedMotion.matches) {
-        motion.elapsed = wave.heartbeatMs * 0.7;
+        motion.elapsed = 0;
       } else {
         motion.elapsed += delta;
       }
@@ -151,7 +139,9 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
     }
 
     const resize = new ResizeObserver(([entry]) => {
-      width = entry.contentRect.width;
+      ({ width, height } = entry.contentRect);
+      const radius = parseFloat(getComputedStyle(canvas.parentElement!).borderTopLeftRadius);
+      cells = buildGrid(width, height, radius);
       draw();
     });
 
@@ -161,7 +151,6 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
       reducedMotion.removeEventListener("change", wake);
     }
 
-    width = canvas.getBoundingClientRect().width;
     canvas.style.visibility = "visible";
     resize.observe(canvas);
     reducedMotion.addEventListener("change", wake);
@@ -171,7 +160,7 @@ export const PixelWaveEffect = memo(function PixelWaveEffect({ active }: { activ
 
   return (
     <div className="pixel-wave-effect" aria-hidden="true">
-      <canvas ref={canvasRef} width={1} height={1} style={{ height: wave.canvasHeight }} />
+      <canvas ref={canvasRef} width={1} height={1} style={{ height: "100%" }} />
     </div>
   );
 });
