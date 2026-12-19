@@ -1,10 +1,10 @@
-import { memo, useRef, useState } from "react";
+import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { User, FileText, FileCode, FileJson, FileType, Image as ImageIcon, File, ChevronRight, Wrench, Copy, Check, ThumbsUp, ThumbsDown, GitFork, MessageCircle, Route, RotateCcw, Info } from "lucide-react";
 import type { ChatMessage as ChatMessageData, ToolCall } from "../../stores/agent-store";
 import type { AgentAvatarId } from "../../lib/agent-avatars";
 import { NovaAvatarImage } from "../common/NovaAvatarImage";
 import { useSettingsStore } from "../../stores/settings-store";
-import { formatMessageTime } from "./message-time.ts";
+import { formatMessageTime, localMidnight, subscribeDay } from "./message-time.ts";
 import { Markdown } from "./Markdown";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
@@ -154,6 +154,11 @@ export function ToolCallList({ tools }: { tools: ToolCall[] }) {
   );
 }
 
+export function MessageTime({ timestamp }: { timestamp: number }) {
+  const today = useSyncExternalStore(subscribeDay, localMidnight);
+  return formatMessageTime(timestamp, today);
+}
+
 export const ChatMessage = memo(function ChatMessage({
   message,
   userLabel = "You",
@@ -191,7 +196,7 @@ export const ChatMessage = memo(function ChatMessage({
           <Info size={13} />
           <span>
             {message.authorLabel && <strong>{message.authorLabel} · </strong>}
-            <span style={{ whiteSpace: "nowrap", fontWeight: 400 }}>{formatMessageTime(message.timestamp)}</span>
+            <span style={{ whiteSpace: "nowrap", fontWeight: 400 }}><MessageTime timestamp={message.timestamp} /></span>
             {" · "}{message.content}
           </span>
         </div>
@@ -225,11 +230,13 @@ export const ChatMessage = memo(function ChatMessage({
           <NovaAvatarImage avatarId={avatarId} />
         </div>
       )}
-      <div className="msg-column">
-        <div className="msg-meta" style={message.proactive ? { flexWrap: "wrap", overflowWrap: "anywhere" } : undefined}>
-          <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
-          <span className="msg-time">{formatMessageTime(message.timestamp)}</span>
-        </div>
+      <div className="msg-column" title={formatMessageTime(message.timestamp)}>
+        {(isUser ? message.sourceAgentId : message.authorLabel || message.proactive) && (
+          <div className="msg-meta">
+            <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
+          </div>
+        )}
+
         {isUser && message.attachments && message.attachments.length > 0 && (
           <div className="msg-attachments" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
             {message.attachments.slice(0, MAX_ICONS).map((att, i) => {

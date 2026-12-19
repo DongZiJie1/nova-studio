@@ -175,7 +175,7 @@ async fn latest(repo: &str) -> Result<(String, String), String> {
 }
 
 impl AgentManager {
-    async fn heartbeat_config(&self) -> Result<Settings, String> {
+    pub(super) async fn heartbeat_config(&self) -> Result<Settings, String> {
         let config: Settings = load(&self.state_path.with_file_name("heartbeat.json")).await?;
         if !valid_repo(&config.repository) {
             return Err("Invalid repository".into());

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
+import "./components/layout/pixel-night.css";
 import { AppShell } from "./components/layout/AppShell";
 import { NovaIntro } from "./components/layout/NovaIntro";
 import { ExtensionUIPrompt } from "./components/ExtensionUIPrompt";
@@ -12,7 +13,7 @@ import { useAgentStore } from "./stores/agent-store";
 import { useNotificationStore } from "./stores/notification-store";
 import { useScheduleStore } from "./stores/schedule-store";
 import { useTodoStore } from "./stores/todo-store";
-import { useUiStore } from "./stores/ui-store";
+import { isDarkTheme, useUiStore } from "./stores/ui-store";
 
 const STREAM_FLUSH_INTERVAL_MS = 50;
 
@@ -80,14 +81,14 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // Scene themes reuse the light palette; appTheme scopes their own materials.
+    const dark = isDarkTheme(theme);
     document.documentElement.dataset.appTheme = theme;
-    document.documentElement.dataset.theme = theme === "midnight" ? "midnight" : "arctic-dawn";
-    document.documentElement.style.colorScheme = theme !== "midnight" ? "light" : "dark";
+    document.documentElement.dataset.theme = dark ? "midnight" : "arctic-dawn";
+    document.documentElement.style.colorScheme = !dark ? "light" : "dark";
     if (isTauri()) {
       const appWindow = getCurrentWindow();
-      void appWindow.setTheme(theme !== "midnight" ? "light" : "dark");
-      void appWindow.setBackgroundColor(theme === "glass-walkers" ? "#f8f8f8" : theme !== "midnight" ? "#edf4fd" : "#05060e");
+      void appWindow.setTheme(!dark ? "light" : "dark");
+      void appWindow.setBackgroundColor(theme === "glass-walkers" ? "#f8f8f8" : !dark ? "#edf4fd" : "#05060e");
     }
   }, [theme]);
 

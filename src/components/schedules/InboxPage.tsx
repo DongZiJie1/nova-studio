@@ -26,8 +26,8 @@ type Entry = {
 };
 type Snapshot = { items: Entry[]; sentToday: number; lastAttempt: number; error?: string };
 const sources: Record<string, string> = {
-  bot: "Bot", scheduled_task: "定时任务", external: "外部事件", daily_reflection: "每日回顾",
-  deadline: "待办期限", stalled: "高优待办", github_release: "版本更新", conversation: "对话跟进",
+  wechat: "公众号阅读员", bot: "Bot", scheduled_task: "定时任务", external: "外部事件", daily_reflection: "每日回顾",
+  deadline: "待办管家 · 到期", stalled: "待办管家 · 停滞", github_release: "版本观察员", conversation: "对话跟进助手",
 };
 const filters = { pending: "待处理", sent: "已采用", discarded: "已过滤", all: "全部" };
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleString("zh-CN", {

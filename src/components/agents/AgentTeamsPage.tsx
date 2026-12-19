@@ -20,6 +20,7 @@ import {
   X,
   Layers as LayersIcon,
 } from "lucide-react";
+import { BuiltinBots } from "./BuiltinBots";
 import { BotWorkPanel } from "./BotWorkPanel";
 import { AgentCapabilityPicker } from "./AgentCapabilityPicker";
 import { AgentInstructionsEditor } from "./AgentInstructionsEditor";
@@ -209,24 +210,29 @@ export function AgentTeamsPage({
       .includes(query.toLocaleLowerCase()),
   );
 
+  const [builtins, setBuiltins] = useState(false);
   return (
     <section className="todo-page task-page agent-teams-page">
       <header className="task-page-header">
         <div>
-          <span className="todo-eyebrow">YOUR AGENT WORKSPACE</span>
+          {!builtins && <span className="todo-eyebrow">YOUR AGENT WORKSPACE</span>}
           <h1>
-            Bot <small>{items.length}</small>
+            Bot {!builtins && <small>{items.length}</small>}
           </h1>
-          <p>为不同职责配置专属 Agent，让身份、技能与经验持续积累。</p>
+          {!builtins && <p>为不同职责配置专属 Agent，让身份、技能与经验持续积累。</p>}
         </div>
-        <button
+        <div className="builtin-switch">
+          <button aria-pressed={!builtins} onClick={() => setBuiltins(false)}>我的 Bot</button>
+          <button aria-pressed={builtins} onClick={() => setBuiltins(true)}>内置 Bot</button>
+        </div>
+        {!builtins && <button
           className="todo-primary-button"
           disabled={busy || loading}
           onClick={() => choose(null)}
         >
           <Plus size={16} />
           新建 Agent
-        </button>
+        </button>}
       </header>
       {error && (
         <div className="agent-error" role="alert">
@@ -243,7 +249,8 @@ export function AgentTeamsPage({
           <button onClick={() => applyChoice(pendingChoice)}>放弃修改</button>
         </div>
       )}
-      <div className="agent-workbench">
+      {builtins && <BuiltinBots />}
+      <div className="agent-workbench" style={builtins ? { display: "none" } : undefined}>
         <aside className="agent-profile-list" aria-label="Bot 列表">
           <div className="agent-list-heading">
             <span>全部 Bot</span>

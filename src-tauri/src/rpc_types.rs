@@ -121,6 +121,8 @@ pub enum RpcCommand {
     GetContextSnapshot { id: Option<String> },
     #[serde(rename = "get_messages")]
     GetMessages { id: Option<String> },
+    #[serde(rename = "get_history_page")]
+    GetHistoryPage { id: String, before: String },
     #[serde(rename = "get_session_stats")]
     GetSessionStats { id: Option<String> },
     #[serde(rename = "get_execution_traces")]

@@ -4,9 +4,9 @@
   "version": "2.3.0",
   "identifier": "com.dongzj1102.nova-studio",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run build:werss -- --if-missing && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build:werss && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -58,7 +58,7 @@
     "active": true,
     "targets": ["dmg", "nsis"],
     "externalBin": [
-      "binaries/nova"
+      "binaries/nova", "binaries/nova-werss"
     ],
     "resources": [
       "binaries/theme/*",

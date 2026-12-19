@@ -20,7 +20,18 @@ for await (const line of createInterface({ input: process.stdin })) {
   send({ type: "response", success: true, id, command: type, data });
   if (type === "prompt") {
     const batch = command.message.includes("Curator") ? JSON.parse(command.message.split("\n").at(-1)) : null;
-    const text = batch ? JSON.stringify({
+    const group = command.message.startsWith("公众号事件分组");
+    const reader = command.message.startsWith("你是公众号阅读员");
+    const input = group || reader ? JSON.parse(command.message.split("\n").at(-1)) : null;
+    const title = reader ? input.articles[0].title : "";
+    const prior = reader ? input.recent.findIndex(item => item.facts.includes("事件主文")) : -1;
+    const change = title === "重复报道" && prior >= 0 ? "duplicate"
+      : title === "新增实测" ? "evidence" : title === "反例" ? "conflict" : "new";
+    const text = group
+      ? JSON.stringify(input.some(a => a.title === "事件主文") ? [[1,0]] : input.map(a => [a.id]))
+      : reader
+      ? JSON.stringify({score:title === "低分文章" ? 2 : 5,reason:"有实验依据",summary:"测试文章发现",change,prior:prior < 0 ? null : prior})
+      : batch ? JSON.stringify({
       messages: [{ ids: batch.items.map((i) => i.id), text: "Nova 整合后的消息" }],
       discard: [], defer: [],
     }) : agentId.startsWith("temporary-")

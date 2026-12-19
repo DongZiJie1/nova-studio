@@ -175,4 +175,89 @@ async fn isolated_bot_scheduler_roundtrip() {
     assert_eq!(load().last_run_status.as_deref(), Some("error"));
     proactive::remove(&bot).unwrap();
     assert!(bot_work(bot).unwrap().is_none());
+
+    // Exercise the actual feed transport, assessment, queue and timeline with no live credentials.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/feed", listener.local_addr().unwrap());
+    let app = axum::Router::new().route("/feed", axum::routing::get(|| async {
+        axum::Json(json!({"items":[
+            {"title":"新论文","url":"https://mp.weixin.qq.com/s/example","content_html":"可复现的研究结果".repeat(20)},
+            {"title":"低分文章","url":"https://mp.weixin.qq.com/s/other","content_html":"无价值的广告".repeat(20)}
+        ]}))
+    }));
+    // Both requests must be in flight before either response can complete.
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let mut app = app;
+    for (path, title) in [("/a","同一事件"),("/b","事件主文"),("/c","重复报道"),("/d","新增实测"),("/e","反例"),("/f","同一事件")] {
+        let gate = barrier.clone();
+        let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        app = app.route(path, axum::routing::get(move || async move {
+            if matches!(path, "/a" | "/b") && first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::timeout(std::time::Duration::from_secs(3),gate.wait()).await.unwrap();
+            }
+            axum::Json(json!({"items":[{"title":title,"url":format!("https://mp.weixin.qq.com/s{path}"),"content_html":title.repeat(60)}]}))
+        }));
+    }
+    let server = tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let settings = Path::new(&dir).join("wechat-reader.json");
+    std::fs::write(&settings, json!({"config":{"enabled":true,"sources":[{"name":"测试号","feed":url}]}}).to_string()).unwrap();
+    manager.wx_run(false,None).await.unwrap();
+    let state: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(state["logs"][0]["status"],"已过滤","{state}");
+    assert_eq!(state["logs"][1]["status"],"已入队");
+    manager.wx_run(true,None).await.unwrap();
+    assert_eq!(queue()["items"].as_array().unwrap().iter().filter(|i|i["event"]["kind"]=="wechat").count(),1);
+    assert_eq!(manager.curate(true,true).await.unwrap(),1);
+    let calls = std::fs::read_to_string(Path::new(&dir).join("rpc.jsonl")).unwrap();
+    assert!(calls.contains("【Bot 汇报 · 公众号阅读员】"));
+    assert!(calls.contains("[微信原文](https://mp.weixin.qq.com/s/example)"));
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    saved["config"]["sources"].as_array_mut().unwrap().push(json!({"name":"第二号","feed":url}));
+    saved["last"] = json!(123);
+    saved["offset"] = json!(1);
+    std::fs::write(&settings, saved.to_string()).unwrap();
+    let events = std::sync::Mutex::new(Vec::new());
+    let report = |event| events.lock().unwrap().push(event);
+    assert_eq!(manager.wx_check(true, None, Some(1), report).await.unwrap(), 1);
+    assert_eq!(events.lock().unwrap()[1], json!({"index":1,"current":1,"total":1,"name":"第二号"}));
+    let after: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(after["last"], 123);
+    assert_eq!(after["offset"], 1);
+    assert_eq!(after["logs"][0]["name"], "第二号");
+    assert!(manager.wx_check(true, None, Some(2), report).await.is_err());
+    events.lock().unwrap().clear();
+    assert_eq!(manager.wx_check(true, None, None, report).await.unwrap(), 2);
+    assert_eq!(events.lock().unwrap()[2], json!({"index":0,"current":2,"total":2,"name":"测试号"}));
+    let feeds = ["a","b","c","d","e","f"].map(|id| json!({"name":id,"feed":url.replace("/feed",&format!("/{id}"))}));
+    std::fs::write(&settings, json!({"config":{"enabled":true,"sources":&feeds[..2]}}).to_string()).unwrap();
+    let count = || queue()["items"].as_array().unwrap().iter().filter(|i|i["event"]["kind"]=="wechat").count();
+    manager.wx_run(true,None).await.unwrap();
+    assert_eq!(count(),2);
+    let q=queue();
+    let event=&q["items"].as_array().unwrap().last().unwrap()["event"];
+    assert_eq!(event["source"],"b");
+    assert_eq!(event["references"][1]["name"],"a");
+    let mut state:Value=serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    state["config"]["sources"]=json!(feeds);
+    std::fs::write(&settings,state.to_string()).unwrap();
+    for (index,expected) in [(2,2),(3,3),(4,4)] {
+        manager.wx_check(true,None,Some(index), |_| {}).await.unwrap();
+        assert_eq!(count(),expected);
+    }
+    let result:Value=serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(result["logs"][2]["status"],"重复报道");
+    assert_eq!(result["logs"][1]["review"]["change"],"evidence");
+    assert_eq!(result["logs"][0]["review"]["change"],"conflict");
+    // Recheck the secondary reference by URL, then a different URL with identical text.
+    for (idx, status) in [(0, "检查完成"), (5, "已去重")] {
+        manager.wx_check(true, None, Some(idx), |_| {}).await.unwrap();
+        let result:Value=serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(result["logs"][0]["status"],status);
+        assert_eq!(count(),4);
+    }
+    assert_eq!(manager.curate(true,true).await.unwrap(),1);
+    let calls=std::fs::read_to_string(Path::new(&dir).join("rpc.jsonl")).unwrap();
+    assert!(calls.contains("[a](https://mp.weixin.qq.com/s/a)"));
+    assert!(calls.contains("[b](https://mp.weixin.qq.com/s/b)"));
+    server.abort();
 }

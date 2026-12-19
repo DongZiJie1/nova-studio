@@ -1,0 +1,95 @@
+:root[data-app-theme="pixel-night"] {
+  --color-bg-primary: #0a0e21;
+  --color-bg-secondary: #131932;
+  --color-bg-glass: #151c38;
+  --color-border-glass: #343d67;
+  --color-text-primary: #eff1ff;
+  --color-text-secondary: #b9c3e1;
+  --color-text-muted: #98a4c9;
+  --text-placeholder: #99a8ce;
+  --color-accent-start: #84ebda;
+  --color-accent-end: #a99dfc;
+  --accent-soft: #a1f7e5;
+  --surface-raised: #151c38;
+  --surface-control: #222a4a;
+  --surface-control-hover: #30395e;
+  --sidebar-solid-bg: #0c1127;
+
+  & .pixel-night-scene {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: url("./pixel-night.png") center / 100% 100% no-repeat;
+    image-rendering: pixelated;
+  }
+
+  & .studio-sidebar.glass-panel {
+    background: #0c1127;
+    border-right: 2px solid #30385f;
+    box-shadow: none;
+  }
+
+  & :is(.sidebar-collapsed-action, .theme-switcher, .theme-switcher-option,
+    .settings-card, .input-action-button, .input-attach-button, .personal-section-tabs button) {
+    border-radius: 4px;
+  }
+
+  & .sidebar-collapsed-action[aria-current="page"] {
+    color: #95ffe1;
+    background: #1a3245;
+    box-shadow: inset 0 0 0 1px #426e7a, 0 3px #060a19;
+  }
+
+  & .theme-switcher::before { border-radius: 3px; }
+
+  & .hero-title {
+    font-size: clamp(22px, 2vw, 30px);
+    font-weight: 700;
+    background: none;
+    -webkit-text-fill-color: #fff4dc;
+    font-family: Menlo, monospace;
+    text-shadow: 0 3px #796396, 0 6px #10132b;
+  }
+
+  & .empty-state-hero::before {
+    content: "";
+    display: block;
+    width: 84px;
+    height: 72px;
+    margin: 0 auto 18px;
+    background: url("./pixel-bot.svg") center / contain no-repeat;
+  }
+
+  /* The shared glass composer sets these properties with !important. */
+  & [data-custom-background] .composer-shell .nova-input {
+    --c-placeholder: #acb7da;
+    border: 2px solid #7684bf !important;
+    border-radius: 5px !important;
+    background: #111932 !important;
+    box-shadow: inset 0 3px #273354, 0 4px #303860, 0 7px #070c21 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+
+    &::before, &::after { display: none; }
+    &:focus-within { border-color: #82e5cf !important; }
+
+    & :is(.input-send-button, .input-attach-button) { border-radius: 3px !important; }
+    & .input-send-button {
+      background: #89ecd3 !important;
+      color: #12233a !important;
+      box-shadow: 0 3px #387e83 !important;
+    }
+  }
+
+  & .settings-card {
+    background: #141b36;
+    border: 1px solid #354069;
+    box-shadow: 0 3px #060b1d;
+  }
+}
+
+:root[data-app-theme="pixel-night"] .studio-main-has-messages {
+  & .pixel-night-scene {
+    opacity: 0.74;
+  }
+}

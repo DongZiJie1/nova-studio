@@ -305,6 +305,7 @@ export interface ContextSnapshotSkill {
 }
 
 export interface ContextSnapshot {
+  personalContext?: Array<{ kind: string; content: string }>;
   systemPrompt: string;
   tools: ContextSnapshotTool[];
   skills: ContextSnapshotSkill[];

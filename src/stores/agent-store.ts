@@ -81,6 +81,8 @@ export interface AgentState {
   /** Set only on the agent that owns the worktree. */
   worktree: WorktreeInfo | null;
   model: string | null;
+  historyBefore?: string;
+  historyExpanded?: boolean;
   messages: ChatMessage[];
   createdAt: string;
   /** Last chat activity time (ISO-8601), used by the sidebar session list. */
@@ -326,15 +328,20 @@ function parseAttachmentsFromContent(content: string): { attachments: MessageAtt
   return { attachments: attachments.length > 0 ? attachments : undefined, cleanContent };
 }
 
-function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<string, "up" | "down"> = {}): ChatMessage[] {
+export function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<string, "up" | "down"> = {}): ChatMessage[] {
   const hydrated: ChatMessage[] = [];
   const pendingToolCalls = new Map<string, ToolCall>();
   let pendingSourceAgentId: string | undefined;
 
   // get_messages 刷新历史时若每次 nextId()，整棵 ChatHistory 的 React key 全变，
   // 会整表 remount，滚动位置被重置到顶部。用 entryId + 在列表中的序号生成稳定 key。
-  const stableId = (entryId: string | undefined, timestamp: number): string =>
-    `h-${entryId ?? timestamp}-${hydrated.length}`;
+  const occurrences = new Map<string, number>();
+  const stableId = (entryId: string | undefined, timestamp: number): string => {
+    const key = entryId ?? String(timestamp);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    return `h-${key}-${occurrence}`;
+  };
 
   for (const message of messages) {
     const parsedTimestamp =
@@ -829,6 +836,10 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           // so never replace messages already rendered.
           if (messages.length === 0 && agent.messages.length > 0) return agent;
           const hydrated = hydrateMessages(messages, feedback);
+          const before = typeof event.data?.before === "string" ? event.data.before : undefined;
+          const overlap = agent.historyExpanded && before && hydrated.length
+            ? agent.messages.findIndex((item) => item.id === hydrated[0].id) : -1;
+          if (overlap > 0) hydrated.unshift(...agent.messages.slice(0, overlap));
           const persistedResultKeys = new Set(
             hydrated
               .filter((message) => message.role === "agent_result" || message.role === "agent_batch")
@@ -836,6 +847,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           );
           const liveResultsMissingFromSnapshot = agent.messages.filter(
             (message) => (message.role === "agent_result" || message.role === "agent_batch")
+              && (!before || !message.id.startsWith("h-"))
               && !persistedResultKeys.has(`${message.authorLabel ?? ""}\u001f${message.content}`),
           );
           const reconciled = liveResultsMissingFromSnapshot.length > 0
@@ -846,6 +858,8 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
             : agent.lastActivityAt;
           return {
             ...agent,
+            historyBefore: overlap >= 0 ? agent.historyBefore : before,
+            historyExpanded: overlap >= 0,
             messages: reconciled,
             messageCount: Math.max(agent.messageCount, reconciled.length),
             lastActivityAt: laterIso(lastMessageAt, agent.lastActivityAt),

@@ -218,7 +218,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let mut rx = manager_ref.subscribe_global();
                 loop {
-                    let (agent_id, event) = match rx.recv().await {
+                    let (agent_id, mut event) = match rx.recv().await {
                         Ok(event) => event,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -228,6 +228,9 @@ pub fn run() {
                         agent_id,
                         msg_type(&event)
                     );
+                    if agent_id == "agent-nova-personal" && event["command"] == "get_messages" {
+                        manager_ref.label_old_reports(&mut event);
+                    }
                     if event["type"] == "personal_attention" && event["heartbeat"] == true {
                         if let Some(window) = app_handle.get_webview_window("main") {
                             if !window.is_focused().unwrap_or(true) {
@@ -243,8 +246,18 @@ pub fn run() {
                 }
             });
 
+            let reader = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if let Err(error) = reader.wx_run(false, None).await {
+                        log::warn!("WeChat reader: {error}");
+                    }
+                }
+            });
             let curator = manager.clone();
             tauri::async_runtime::spawn(async move { curator.inbox_loop().await });
+            manager.next_builtin_check("heartbeat", 60);
             let heartbeat_manager = manager.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -252,6 +265,7 @@ pub fn run() {
                     if let Err(error) = heartbeat_manager.heartbeat().await {
                         log::warn!("Nova heartbeat failed: {error}");
                     }
+                    heartbeat_manager.next_builtin_check("heartbeat", 15 * 60);
                     tokio::time::sleep(std::time::Duration::from_secs(14 * 60)).await;
                 }
             });
@@ -261,6 +275,7 @@ pub fn run() {
                     if let Err(error) = reflection_manager.reflect_if_due().await {
                         log::warn!("Nova reflection failed: {error}");
                     }
+                    reflection_manager.next_builtin_check("reflection", 15 * 60);
                     tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
                 }
             });
@@ -286,6 +301,11 @@ pub fn run() {
             persistent_agents::archive_persistent_agent_memory,
             commands::ensure_personal_agent,
             commands::set_personal_workspace,
+            agent_manager::werss::weread_auth,
+            agent_manager::wechat::open_wechat_article,
+            agent_manager::wechat::builtin_bots,
+            agent_manager::wechat::save_wechat_reader,
+            agent_manager::wechat::run_wechat_reader,
             agent_manager::inbox::inbox_status,
             agent_manager::inbox::curate_inbox,
             agent_manager::inbox::dismiss_inbox_item,
@@ -310,6 +330,7 @@ pub fn run() {
             commands::list_agent_tasks,
             commands::new_session,
             commands::request_messages,
+            commands::personal_history_page,
             commands::fork_session,
             commands::set_message_feedback,
             commands::compact_session,

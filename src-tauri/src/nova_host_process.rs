@@ -34,6 +34,7 @@ mod tests {
             root.to_string_lossy().into_owned(),
             String::new(),
             String::new(),
+            root.join("inbox.json"),
         ).await.unwrap();
         host.stop().await.unwrap();
         assert_eq!(std::fs::read_to_string(root.join("shutdown.marker")).unwrap(), "closed");
@@ -48,6 +49,7 @@ impl NovaHostProcess {
         cwd: String,
         hub_url: String,
         hub_token: String,
+        inbox: std::path::PathBuf,
     ) -> Result<Self, String> {
         let is_js_file = cli_path.ends_with(".js");
         let (program, mut args) = if is_js_file {
@@ -60,6 +62,7 @@ impl NovaHostProcess {
         let mut child = Command::new(&program)
             .args(&args)
             .current_dir(cwd)
+            .env("NOVA_STUDIO_INBOX", inbox)
             .env("NOVA_HUB_URL", hub_url)
             .env("NOVA_HUB_TOKEN", hub_token)
             .env_remove("NOVA_PERSONAL_EVENT_TOKEN")

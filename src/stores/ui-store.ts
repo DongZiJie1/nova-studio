@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type AppTheme = "midnight" | "arctic-dawn" | "glacier-glass" | "glass-walkers";
+export type AppTheme = "midnight" | "arctic-dawn" | "glacier-glass" | "glass-walkers" | "pixel-night";
+
+export const isDarkTheme = (theme: unknown) => theme === "midnight" || theme === "pixel-night";
 const PREVIOUS_DEFAULT_BACKGROUND_URL = "/images/arctic-dawn-journey.jpg";
 
 interface UiState {

@@ -2148,6 +2148,14 @@ pub async fn new_session(
 }
 
 #[tauri::command]
+pub async fn personal_history_page(
+    state: State<'_, AgentManagerState>,
+    before: String,
+) -> Result<serde_json::Value, String> {
+    state.0.personal_history_page(before).await
+}
+
+#[tauri::command]
 pub async fn request_messages(
     state: State<'_, AgentManagerState>,
     agent_id: String,

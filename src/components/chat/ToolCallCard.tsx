@@ -74,6 +74,8 @@ export function toolSummary(name: string, args: unknown): string {
 
   switch (name.toLowerCase()) {
     case "nova_data": {
+      const query = pick("query");
+      if (query) return `搜索对话历史：${query}`;
       const action = pick("action");
       const sessionIds = Array.isArray(values.session_ids) ? values.session_ids.length : 0;
       if (action === "list_projects") return "查看项目";
@@ -185,6 +187,33 @@ function NovaDataDetail({ args, result }: { args?: unknown; result?: unknown }) 
   const action = objectString(args, "action");
   const data = novaDataResult(result);
   const record = data && typeof data === "object" ? data as Record<string, unknown> : {};
+  const query = objectString(args, "query");
+  if (query) {
+    const hits = Array.isArray(record.hits) ? record.hits : undefined;
+    return (
+      <div className="activity-detail nova-data-detail">
+        <div className="nova-data-heading">
+          <span className="nova-data-action"><Search size={13} />搜索对话历史</span>
+          <span>{query}</span>
+        </div>
+        {hits ? (
+          <div className="nova-session-detail">
+            {hits.length === 0 && <p>{record.next ? "这一页没有匹配消息" : "没有匹配消息"}</p>}
+            {hits.map((hit, index) => {
+              const role = objectString(hit, "role");
+              const time = objectString(hit, "time");
+              return (
+                <div className={`nova-session-message nova-session-message-${role}`} key={objectString(hit, "id") || index}>
+                  <span>{role === "user" ? "你" : "Nova"} {time && <time dateTime={time}>{new Date(time).toLocaleString()}</time>}</span>
+                  <p>{objectString(hit, "excerpt")}</p>
+                </div>
+              );
+            })}
+          </div>
+        ) : result !== undefined && <pre className="tool-card-detail-pre">{resultText(result)}</pre>}
+      </div>
+    );
+  }
   const actionMeta = action === "list_projects"
     ? { icon: FolderKanban, label: "项目列表" }
     : action === "list_sessions"

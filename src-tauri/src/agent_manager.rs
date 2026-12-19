@@ -1,3 +1,6 @@
+mod topics;
+pub(crate) mod werss;
+pub(crate) mod wechat;
 pub(crate) mod inbox;
 pub(crate) mod heartbeat;
 use crate::agent_process::AgentProcess;
@@ -37,6 +40,9 @@ pub struct AgentManager {
     host: Mutex<Option<Arc<NovaHostProcess>>>,
     personal_lock: Mutex<()>,
     attention_slot: tokio::sync::Semaphore,
+    checks: std::sync::Mutex<HashMap<String,i64>>,
+    login: Mutex<werss::Login>,
+    wx_lock: Mutex<()>,
     inbox: inbox::Store,
     worktrees: WorktreeStore,
 }
@@ -131,6 +137,9 @@ impl AgentManager {
             host: Mutex::new(None),
             personal_lock: Mutex::new(()),
             attention_slot: tokio::sync::Semaphore::new(1),
+            checks: std::sync::Mutex::new(HashMap::new()),
+            login: Mutex::new(werss::Login::default()),
+            wx_lock: Mutex::new(()),
             inbox: inbox::Store::default(),
             worktrees,
         }
@@ -149,6 +158,7 @@ impl AgentManager {
                 cwd.to_string(),
                 self.hub_url.read().await.clone(),
                 self.hub_token.clone(),
+                self.state_path.with_file_name("inbox.json"),
             )
             .await?,
         );
@@ -306,8 +316,11 @@ impl AgentManager {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        serde_json::from_slice(&output.stdout)
-            .map_err(|error| format!("Nova returned invalid session catalog: {error}"))
+        let mut catalog: NovaSessionCatalog = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("Nova returned invalid session catalog: {error}"))?;
+        // Segments belong to the personal timeline and must never acquire a second writer.
+        catalog.sessions.retain(|item| !item.session_id.starts_with("nova-personal-"));
+        Ok(catalog)
     }
 
     /// Run `nova memory <args>` against the agent directory Studio reads.
@@ -513,6 +526,12 @@ impl AgentManager {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error.to_string()),
             }
+        }
+    }
+
+    pub(crate) fn next_builtin_check(&self, name: &str, seconds: i64) {
+        if let Ok(mut checks) = self.checks.lock() {
+            checks.insert(name.to_owned(), chrono::Local::now().timestamp() + seconds);
         }
     }
 
@@ -1339,6 +1358,15 @@ impl AgentManager {
         agent.send_command(&RpcCommand::NewSession { id: None })?;
         agent.send_command(&RpcCommand::GetMessages { id: None })?;
         agent.send_command(&RpcCommand::GetState { id: None })
+    }
+
+    pub async fn personal_history_page(&self, before: String) -> Result<serde_json::Value, String> {
+        let agent = self.get_process(PERSONAL_AGENT_ID).await.ok_or("Nova 尚未初始化")?;
+        let id = Uuid::new_v4().to_string();
+        let data = self.request_agent_command(agent, RpcCommand::GetHistoryPage { id: id.clone(), before }, &id, 30).await?;
+        let mut response = serde_json::json!({"data":data});
+        self.label_old_reports(&mut response);
+        Ok(response["data"].take())
     }
 
     pub async fn request_messages(&self, agent_id: &str) -> Result<(), String> {
