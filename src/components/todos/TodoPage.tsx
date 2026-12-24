@@ -1,3 +1,4 @@
+import { DescriptionEditor, TodoImage } from "./TodoImages.tsx";
 import {
   useEffect,
   useId,
@@ -1540,11 +1541,11 @@ function CreateTodoModal({
             <span>
               完成目标 <small>{form.description.length}/50000</small>
             </span>
-            <textarea
+            <DescriptionEditor
               value={form.description}
               maxLength={50000}
               rows={4}
-              onChange={(event) => updateForm({ ...formRef.current, description: event.target.value })}
+              onValue={(value) => updateForm({ ...formRef.current, description: value })}
               placeholder="补充背景、目标或验收要求…"
             />
           </label>
@@ -1815,19 +1816,19 @@ function TodoDetail({
             </div>
             {editingDescription ? (
               <div className="todo-description-editor">
-                <textarea
+                <DescriptionEditor
                   autoFocus
                   rows={10}
                   maxLength={50000}
                   value={description}
-                  onChange={(event) => setDescription(event.target.value)}
+                  onValue={(value) => setDescription(value)}
                   placeholder="使用 Markdown 补充目标、要求或验收标准…"
                 />
                 <span>支持标题、列表、引用、链接、表格与代码块</span>
               </div>
             ) : description ? (
               <div className="todo-description-preview">
-                <Markdown content={description} />
+                <Markdown image={TodoImage} content={description} />
               </div>
             ) : (
               <div className="todo-description-preview todo-description-preview-empty">

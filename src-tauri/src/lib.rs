@@ -2,6 +2,7 @@ mod agent_api;
 mod agent_manager;
 mod agent_process;
 mod commands;
+mod todo_images;
 mod nova_host_process;
 mod rpc_types;
 mod scheduled_tasks;
@@ -367,6 +368,8 @@ pub fn run() {
             commands::set_memory_retrieval_interval,
             commands::resolve_memory_suggestion,
             commands::list_todos,
+            todo_images::save_todo_image,
+            todo_images::read_todo_image,
             commands::create_todo,
             commands::update_todo,
             commands::delete_todo,

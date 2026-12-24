@@ -90,15 +90,17 @@ function remarkLocalPaths() {
 interface MarkdownProps {
   content: string;
   highlightCode?: boolean;
+  image?: React.ComponentType<{ src?: string; alt?: string }>;
 }
 
-export const Markdown = memo(function Markdown({ content, highlightCode = true }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, image, highlightCode = true }: MarkdownProps) {
   return (
     <div className="md-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, remarkLocalPaths]}
         rehypePlugins={highlightCode ? [rehypeKatex, rehypeHighlight] : [rehypeKatex]}
         components={{
+          ...(image && { img: image }),
           pre: PreBlock,
           code: MarkdownCode,
           a: ({ href, children }) => href && isAbsolutePath(href)

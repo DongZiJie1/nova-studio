@@ -1,3 +1,4 @@
+import { ProgressImage, useTodoImages } from "./TodoImages.tsx";
 import { useEffect } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -15,7 +16,7 @@ export function ProgressMarkdownEditor({
   onComposingChange: (value: boolean) => void;
 }) {
   const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false } }), TableKit, Markdown],
+    extensions: [StarterKit.configure({ link: { openOnClick: false } }), TableKit, ProgressImage, Markdown],
     content,
     contentType: "markdown",
     autofocus: "end",
@@ -26,7 +27,7 @@ export function ProgressMarkdownEditor({
         // Native HTML paste does not interpret Markdown copied as plain text.
         // Parse recognized Markdown before the browser splits it into paragraphs.
         const markdownSyntax = /(^|\n)(?:#{1,6}\s|>\s|[-*+]\s|\d+\.\s|```|\s*\|.*\|)|\*\*[^\n]+\*\*/;
-        if (!markdownSyntax.test(text)) return false;
+        if (!markdownSyntax.test(text) && !/!\[[^\]]*\]\(/.test(text)) return false;
         event.preventDefault();
         return editor.commands.insertContent(text, { contentType: "markdown" });
       },
@@ -51,5 +52,14 @@ export function ProgressMarkdownEditor({
     }
   }, [editor, content]);
 
-  return <EditorContent editor={editor} />;
+  const images = useTodoImages(sources => {
+    if (!editor || editor.isDestroyed) return;
+    editor.chain().focus().insertContent(sources.map(src => ({
+      type: "image", attrs: { src, alt: "图片" },
+    }))).run();
+  });
+  return <>
+    <div onPasteCapture={images.paste}><EditorContent editor={editor} /></div>
+    {images.toolbar}
+  </>;
 }
