@@ -91,6 +91,8 @@ import { ProfileSettings } from "../settings/ProfileSettings";
 import { SearchSettings } from "../settings/SearchSettings";
 import { useTodoWarningCount } from "../todos/useTodoWarningCount";
 import { useScheduleCount } from "../schedules/useScheduleCount";
+import { FlaskConical } from "lucide-react";
+import { ExperimentsPage } from "../ExperimentsPage";
 import { TodoPage } from "../todos/TodoPage";
 import { AgentTeamsPage } from "../agents/AgentTeamsPage";
 import { SchedulePage } from "../schedules/SchedulePage";
@@ -1556,6 +1558,7 @@ export function AppShell() {
   const [reflectionEnabled, setReflectionEnabled] = useState<boolean | null>(null);
   const [reflectionSaving, setReflectionSaving] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
+  const [experimentsOpen, setExperimentsOpen] = useState(false);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [taskActionBusy, setTaskActionBusy] = useState(false);
@@ -1578,7 +1581,7 @@ export function AppShell() {
   const [workerSessionView, setWorkerSessionView] = useState<WorkerSessionView>("chat");
   const workerActivation = useRef<{ agentId: string; ready: ReturnType<typeof activateAgent> } | null>(null);
   const readingTask = agents.find((agent) => agent.id === taskDetailId);
-  const chatOpen = !settingsOpen && !todosOpen && !schedulesOpen && !teamsOpen && !profilesOpen;
+  const chatOpen = !settingsOpen && !todosOpen && !schedulesOpen && !teamsOpen && !profilesOpen && !experimentsOpen;
   const [conversationView, setConversationView] = useState<"chat" | "trajectory">("chat");
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [selectedTrajectoryEntry, setSelectedTrajectoryEntry] = useState<SelectedTrajectoryEntry | null>(null);
@@ -2686,10 +2689,11 @@ export function AppShell() {
     }
   }, []);
 
-  const navigate = (page: "chat" | "tasks" | "memory" | "attention" | "settings" | "workers" | "profiles") => {
+  const navigate = (page: "chat" | "tasks" | "memory" | "attention" | "settings" | "workers" | "profiles" | "experiments") => {
     setTodosOpen(page === "tasks");
     setSchedulesOpen(page === "attention");
     setTeamsOpen(page === "workers");
+    setExperimentsOpen(page === "experiments");
     setProfilesOpen(page === "profiles");
     setSettingsOpen(page === "memory" || page === "settings");
     if (page === "memory") setSettingsSection("memory");
@@ -2905,6 +2909,7 @@ export function AppShell() {
               <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("memory")} aria-label="记忆" aria-current={settingsOpen && settingsSection === "memory" ? "page" : undefined} data-tooltip="记忆"><Brain size={19} /></button>
               <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("attention")} aria-label="主动关注" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="主动关注"><CalendarClock size={19} />{scheduleBadge}</button>
               <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("profiles")} aria-label="Bot" aria-current={profilesOpen ? "page" : undefined} data-tooltip="Bot"><Bot size={19} /></button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("experiments")} aria-label="模型实验" aria-current={experimentsOpen ? "page" : undefined} data-tooltip="模型实验"><FlaskConical size={19} /></button>
 
             </div>
             <button type="button" className="sidebar-collapsed-action personal-nav-settings" onClick={() => navigate("settings")} aria-label="设置" aria-current={settingsOpen && settingsSection !== "memory" ? "page" : undefined} data-tooltip="设置"><Settings size={19} /></button>
@@ -2942,6 +2947,7 @@ export function AppShell() {
               </div>
             </section>
           )}
+          {experimentsOpen && <ExperimentsPage />}
           {profilesOpen && <AgentTeamsPage projects={projects} onOpenSession={handleSelectAgent} onStarted={async (info, name) => {
             if (!useAgentStore.getState().agents.some(a => a.id === info.id)) {
               addAgent({ ...agentStateFromInfo(info), name });
