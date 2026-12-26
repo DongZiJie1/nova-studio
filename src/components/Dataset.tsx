@@ -14,33 +14,46 @@ type Preview = {
   truncated?: boolean;
 };
 
-type DatasetFocus = number | "validation" | "add";
-function trainingPaths(train: string | string[]) {
-  return Array.isArray(train) ? train : [train];
+export type DatasetFocus = number | "add" | "add-validation" | { validation: number };
+export type DatasetPaths = string | string[];
+export function datasetPaths(value: DatasetPaths) {
+  return Array.isArray(value) ? value : value ? [value] : [];
 }
 
-export function DatasetFields({
-  train = "",
-  validation,
-  focus,
-}: {
-  train?: string | string[];
-  validation?: string;
+export function DatasetFields({ train, validation, focus }: {
+  train?: DatasetPaths;
+  validation?: DatasetPaths;
   focus?: DatasetFocus;
 }) {
+  return (
+    <>
+      <p>文件和文件夹均可多选。多选追加，单选替换当前行。</p>
+      <DatasetFieldList name="train" label="训练集" paths={train}
+        focus={typeof focus === "number" || focus === "add" ? focus : undefined} />
+      <DatasetFieldList name="validation" label="验证集" paths={validation}
+        focus={typeof focus === "object" ? focus.validation : focus === "add-validation" ? "add" : undefined} />
+    </>
+  );
+}
+
+function DatasetFieldList({ name, label, paths, focus }: {
+  name: "train" | "validation";
+  label: string;
+  paths?: DatasetPaths;
+  focus?: number | "add";
+}) {
   const [fields, setFields] = useState(() => {
-    const paths = trainingPaths(train);
-    return (focus === "add" ? [...paths, ""] : paths).map((path, id) => ({ path, id }));
+    const initial = datasetPaths(paths ?? "");
+    return (focus === "add" || !initial.length ? [...initial, ""] : initial).map((path, id) => ({ path, id }));
   });
-  const [validationPath, setValidationPath] = useState(validation ?? "");
   const nextId = useRef(fields.length);
   const [target, setTarget] = useState(focus === "add" ? fields.length - 1 : focus);
-  function chooseTraining(index: number, paths: string[]) {
+  function choosePaths(index: number, paths: string[]) {
     const current = fields[index];
     const replace = paths.length === 1 || !current.path.trim();
     const used = new Set(fields.filter((f) => !replace || f.id !== current.id).map((f) => f.path.trim()));
     const fresh = [...new Set(paths)].filter((path) => !used.has(path));
-    if (!fresh.length) return "所选训练集已在列表中";
+    if (!fresh.length) return "所选" + label + "已在列表中";
     const next = [...fields];
     if (replace) next[index] = { ...current, path: fresh.shift()! };
     for (const path of fresh) {
@@ -52,42 +65,32 @@ export function DatasetFields({
     return "";
   }
   return (
-    <>
-      <div className="dataset-fields">
-        <p>文件和文件夹均可多选。多选追加，单选替换当前行。</p>
-        {fields.map(({ id, path }, index) => (
-          <DatasetField
-            key={id}
-            label={"训练集 " + (index + 1)}
-            name="train"
-            value={path}
-            change={(value) => setFields(fields.map((f) => (f.id === id ? { ...f, path: value } : f)))}
-            choose={(paths) => chooseTraining(index, paths)}
-            focus={target === id}
-            remove={fields.length > 1 ? () => setFields(fields.filter((f) => f.id !== id)) : undefined}
-          />
-        ))}
-        <button
-          className="lab-button"
-          type="button"
-          onClick={() => {
-            const id = nextId.current++;
-            setFields([...fields, { path: "", id }]);
-            setTarget(id);
-          }}
-        >
-          <Plus size={14} />
-          添加训练集
-        </button>
-      </div>
-      <DatasetField
-        label="验证集"
-        name="validation"
-        value={validationPath}
-        change={setValidationPath}
-        focus={target === "validation"}
-      />
-    </>
+    <div className="dataset-fields">
+      {fields.map(({ id, path }, index) => (
+        <DatasetField
+          key={id}
+          label={label + " " + (index + 1)}
+          name={name}
+          value={path}
+          change={(value) => setFields(fields.map((f) => (f.id === id ? { ...f, path: value } : f)))}
+          choose={(paths) => choosePaths(index, paths)}
+          focus={target === id}
+          remove={fields.length > 1 ? () => setFields(fields.filter((f) => f.id !== id)) : undefined}
+        />
+      ))}
+      <button
+        className="lab-button"
+        type="button"
+        onClick={() => {
+          const id = nextId.current++;
+          setFields([...fields, { path: "", id }]);
+          setTarget(id);
+        }}
+      >
+        <Plus size={14} />
+        添加{label}
+      </button>
+    </div>
   );
 }
 
@@ -173,14 +176,14 @@ export function DatasetGroup({
   edit,
 }: {
   train: string | string[];
-  validation: string;
+  validation: DatasetPaths;
   edit: (focus: DatasetFocus) => void;
 }) {
-  const paths = trainingPaths(train);
+  const paths = datasetPaths(train);
   return (
     <div className="dataset-group">
       <DatasetSection label="训练集" paths={paths} add={() => edit("add")} edit={edit} />
-      <DatasetSection label="验证集" paths={[validation]} edit={() => edit("validation")} />
+      <DatasetSection label="验证集" paths={datasetPaths(validation)} add={() => edit("add-validation")} edit={(index) => edit({ validation: index })} />
     </div>
   );
 }
@@ -205,12 +208,12 @@ function DatasetSection({
   return (
     <section>
       <header className="dataset-bar">
-        {add ? <Database size={16} /> : <BadgeCheck size={17} />}
+        {label === "训练集" ? <Database size={16} /> : <BadgeCheck size={17} />}
         <h3>{label}</h3>
         <span>{paths.length}</span>
         {shared && <small title={directory}>{directory}</small>}
         {add && (
-          <button className="lab-button lab-end" onClick={add} aria-label="添加训练集">
+          <button className="lab-button lab-end" onClick={add} aria-label={"添加" + label}>
             <Plus size={14} />
             添加
           </button>

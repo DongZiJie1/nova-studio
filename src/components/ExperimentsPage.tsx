@@ -1,7 +1,9 @@
-import { useState, useRef } from "react";
+import { ResultEditor, ResultContent, savedResults, type Results } from "./RunResults";
+import { FolderCard } from "./FolderCard";
+import { useState, useRef, useLayoutEffect, type CSSProperties } from "react";
 import "./experiments.css";
-import { DatasetGroup, DatasetFields } from "./Dataset";
-import { ChevronRight, Folder, Layers, ChartNoAxesCombined, HardDrive, Pencil, Plus, Trash2 } from "lucide-react";
+import { DatasetGroup, DatasetFields, type DatasetFocus, type DatasetPaths } from "./Dataset";
+import { ChevronRight, Folder, Layers, ChartNoAxesCombined, ArrowLeft, Pencil, Plus, Trash2, SlidersHorizontal } from "lucide-react";
 
 const loraFields = [
   ["model", "基座", "Qwen2.5-0.5B Base", "text"],
@@ -15,6 +17,7 @@ const loraFields = [
 ] as const;
 type LoraConfig = Record<(typeof loraFields)[number][0], string>;
 type Run = {
+  results?: Results;
   config?: { type: "LoRA"; values: LoraConfig };
   id: string;
   name: string;
@@ -24,48 +27,16 @@ type Run = {
   notes: string;
   created: number;
 };
-type Version = { id: string; name: string; train: string | string[]; validation: string; runs: Run[] };
+type Version = { id: string; name: string; train: string | string[]; validation: DatasetPaths; runs: Run[] };
 type Project = { id: string; name: string; versions: Version[] };
 type Editor =
   | { kind: "项目"; item?: Project }
-  | { kind: "版本"; item?: Version; focus?: number | "validation" | "add" }
-  | { kind: "实验记录"; item?: Run };
+  | { kind: "版本"; item?: Version; focus?: DatasetFocus }
+  | { kind: "实验记录"; item?: Run; showResults?: boolean };
 const key = "nova.model-experiments.v1";
 const button = "lab-button";
 const primary = "lab-button lab-primary";
-const card = "lab-card";
 
-function WelcomeChart() {
-  return (
-    <svg className="lab-chart" aria-hidden="true" viewBox="0 0 360 200" fill="none">
-      <defs>
-        <pattern id="experiment-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-          <path d="M0 40V0H40" stroke="currentColor" strokeOpacity=".15" />
-        </pattern>
-        <linearGradient id="experiment-fill" x2="0" y2="1">
-          <stop stopColor="currentColor" stopOpacity=".32" />
-          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <rect width="360" height="200" fill="url(#experiment-grid)" />
-      <path d="M0 170L40 142L80 155L120 90L160 105L200 58L240 70L280 45L320 28V200H0Z" fill="url(#experiment-fill)" />
-      <path
-        d="M0 170L40 142L80 155L120 90L160 105L200 58L240 70L280 45L320 28"
-        stroke="currentColor"
-        strokeWidth="3"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M0 185L40 166L80 169L120 132L160 140L200 99L240 114L280 80L320 70"
-        stroke="#56cbbf"
-        strokeWidth="2"
-        strokeDasharray="6 5"
-      />
-      <circle cx="320" cy="28" r="13" fill="currentColor" opacity=".2" />
-      <circle cx="320" cy="28" r="5" fill="currentColor" />
-    </svg>
-  );
-}
 function update<T extends { id: string }>(items: T[], item: T, remove: boolean) {
   if (remove) return items.filter((i) => i.id !== item.id);
   return items.some((i) => i.id === item.id) ? items.map((i) => (i.id === item.id ? item : i)) : [item, ...items];
@@ -90,7 +61,21 @@ export function ExperimentsPage() {
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const project = projects?.find((p) => p.id === pid) ?? projects?.[0];
+  const settingsDialog = useRef<HTMLDialogElement>(null);
+  const [settingsRun, setSettingsRun] = useState<Run>();
+  const settingsTitle = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!settingsRun) return;
+    settingsDialog.current?.showModal();
+    settingsTitle.current?.focus({ preventScroll: true });
+  }, [settingsRun]);
+  const project = projects?.find((p) => p.id === pid);
+  const page = useRef<HTMLElement>(null);
+  function enter(id: string) {
+    selectProject(id);
+    selectVersion("");
+    page.current?.scrollTo(0, 0);
+  }
   const version = project?.versions.find((v) => v.id === vid) ?? project?.versions[0];
   function open(e: Editor) {
     setError("");
@@ -99,10 +84,11 @@ export function ExperimentsPage() {
     setEditor(e);
     dialog.current?.showModal();
   }
+  const resultRun = editor?.kind === "实验记录" && editor.showResults ? editor.item : undefined;
   function save(data: FormData) {
     if (!projects || !editor || choosingType) return;
     const field = (k: string) => String(data.get(k) ?? "").trim();
-    const name = deleting ? editor.item!.name : field("name");
+    const name = resultRun?.name ?? (deleting ? editor.item!.name : field("name"));
     const id = editor.item?.id ?? crypto.randomUUID();
     const items = editor.kind === "项目" ? projects : editor.kind === "版本" ? project!.versions : version!.runs;
     if (!deleting && (!name || items.some((i) => i.id !== id && i.name === name)))
@@ -114,11 +100,19 @@ export function ExperimentsPage() {
       let versions: Version[];
       if (editor.kind === "版本") {
         const train = data.getAll("train").map((value) => String(value).trim()),
-          validation = field("validation");
-        if (!deleting && (!train.length || train.some((path) => !path) || !validation))
+          validation = data.getAll("validation").map((value) => String(value).trim());
+        if (!deleting && (!train.length || train.some((path) => !path) || !validation.length || validation.some((path) => !path)))
           return setError("请填写训练集和验证集");
         if (!deleting && new Set(train).size !== train.length) return setError("请移除重复的训练集");
+        if (!deleting && new Set(validation).size !== validation.length) return setError("请移除重复的验证集");
         versions = update(project!.versions, { id, name, train, validation, runs: editor.item?.runs ?? [] }, deleting);
+      } else if (resultRun) {
+        const runs = update(
+          version!.runs,
+          { ...resultRun, results: savedResults(data, editor.item?.results, version!.validation) },
+          false,
+        );
+        versions = update(project!.versions, { ...version!, runs }, false);
       } else {
         let config: Run["config"];
         if (!deleting && (!editor.item || editor.item.config)) {
@@ -149,6 +143,7 @@ export function ExperimentsPage() {
             name,
             created: editor.item?.created ?? Date.now(),
             config,
+            results: savedResults(data, editor.item?.results, version!.validation),
             model: field("model"),
             params: field("params"),
             metrics: field("metrics"),
@@ -166,7 +161,7 @@ export function ExperimentsPage() {
       return setError("本地保存失败，请检查可用空间和存储权限");
     }
     setProjects(next);
-    if (editor.kind === "项目") selectProject(id);
+    if (editor.kind === "项目" && (deleting || !editor.item)) enter(deleting ? "" : id);
     if (editor.kind === "版本") selectVersion(id);
     dialog.current?.close();
   }
@@ -202,87 +197,120 @@ export function ExperimentsPage() {
     );
   }
   return (
-    <section className="lab">
+    <section className="lab" ref={page}>
       <div className="lab-inner">
-        <header className="flex items-center justify-between">
-          <h1>模型实验</h1>
+        <header className="lab-toolbar">
           {project ? (
-            add("项目")
+            <>
+              <button className="lab-back" onClick={() => enter("")}>
+                <ArrowLeft size={16} />
+                全部项目
+              </button>
+              <ChevronRight size={16} />
+              <h1>{project.name}</h1>
+              {edit({ kind: "项目", item: project })}
+            </>
           ) : (
-            <span className="lab-local">
-              <HardDrive size={15} />
-              仅保存在本机
-            </span>
+            <>
+              <h1>模型实验</h1>
+              {projects && <span>{projects.length} 个项目</span>}
+            </>
+          )}
+          {projects && (project ? project.versions.length > 0 : projects.length > 0) && (
+            <div className="lab-end">{add(project ? "版本" : "项目")}</div>
           )}
         </header>
         {!projects ? (
           <p role="alert">无法读取本地实验数据，已暂停写入。</p>
         ) : !project ? (
-          <div className="lab-welcome">
-            <div className="lab-hero">
-              <div>
+          <div className="todo-folder-scroll lab-folders">
+            {projects.length === 0 ? (
+              <div className="lab-empty">
+                <Folder size={38} />
                 <h2>创建第一个实验项目</h2>
-                <p>按版本管理训练集和验证集，记录每次实验的参数与评估结果。</p>
+                <p>在项目中按版本管理数据集、训练配置和评测结果。</p>
                 {add("项目")}
               </div>
-              <WelcomeChart />
-            </div>
-            <div className="lab-guide">
-              <div>
-                <Folder />
-                <h3>项目</h3>
-                <p>按研究任务归档实验</p>
+            ) : (
+              <div className="todo-folder-grid">
+                {projects.map((p) => (
+                  <FolderCard
+                    key={p.id}
+                    colorKey={p.id}
+                    name={p.name}
+                    openLabel={"打开项目：" + p.name}
+                    onOpen={() => enter(p.id)}
+                    addLabel={"在" + p.name + "新建版本"}
+                    onAdd={() => {
+                      enter(p.id);
+                      open({ kind: "版本" });
+                    }}
+                    previews={p.versions.slice(0, 4).map((v, slot) => (
+                      <span
+                        key={v.id}
+                        className="todo-folder-preview"
+                        style={{ "--slot": slot, zIndex: 4 - slot } as CSSProperties}
+                      >
+                        <span className="todo-file-heading">
+                          <strong>{v.name}</strong>
+                          <span className="todo-file-status">{v.runs.length} 条记录</span>
+                        </span>
+                        <span className="todo-file-body">
+                          <span className="todo-file-lines">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                        </span>
+                      </span>
+                    ))}
+                  >
+                    <small>
+                      {p.versions.length} 个版本 · {p.versions.reduce((n, v) => n + v.runs.length, 0)} 条实验记录
+                    </small>
+                    <span className="todo-folder-notice">
+                      {p.versions.length ? "最新版本 · " + p.versions[0].name : "尚未创建版本"}
+                    </span>
+                  </FolderCard>
+                ))}
               </div>
-              <div>
-                <Layers />
-                <h3>版本</h3>
-                <p>指定训练集和验证集</p>
-              </div>
-              <div>
-                <ChartNoAxesCombined />
-                <h3>实验记录</h3>
-                <p>记录模型、参数、指标和结论</p>
-              </div>
-            </div>
+            )}
           </div>
         ) : (
           <div className="lab-workspace">
             <aside>
-              <h2>项目 · {projects.length}</h2>
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  className="lab-project"
-                  aria-pressed={p === project}
-                  onClick={() => selectProject(p.id)}
-                >
-                  <Folder size={16} />
-                  {p.name}
-                </button>
-              ))}
+              <h2>版本 · {project.versions.length}</h2>
+              <nav aria-label="实验版本">
+                {/* New versions are stored at the front. Display them in creation order. */}
+                {[...project.versions].reverse().map((v) => (
+                  <button
+                    key={v.id}
+                    className="lab-version"
+                    aria-pressed={version === v}
+                    onClick={() => {
+                      selectVersion(v.id);
+                      page.current?.scrollTo(0, 0);
+                    }}
+                  >
+                    <Layers size={16} />
+                    <span>{v.name}</span>
+                    <small>{v.runs.length} 条记录</small>
+                  </button>
+                ))}
+              </nav>
             </aside>
-            <div className="lab-detail">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-semibold">{project.name}</h2>
-                {edit({ kind: "项目", item: project })}
-                <div className="lab-end">{add("版本")}</div>
-              </div>
+            <div className="lab-detail" key={version?.id}>
               {!version ? (
-                <p>新建版本，填写训练集和验证集。</p>
+                <div className="lab-empty">
+                  <Layers size={34} />
+                  <h2>创建第一个版本</h2>
+                  <p>选择训练集和验证集后，就可以记录实验。</p>
+                  {add("版本")}
+                </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap gap-2 items-center">
-                    <span className="text-text-secondary">版本</span>
-                    {project.versions.map((v) => (
-                      <button
-                        key={v.id}
-                        className={button + " aria-pressed:bg-accent-start/20"}
-                        aria-pressed={version === v}
-                        onClick={() => selectVersion(v.id)}
-                      >
-                        {v.name}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-semibold">{version.name}</h2>
                     {edit({ kind: "版本", item: version })}
                   </div>
                   <DatasetGroup
@@ -295,41 +323,57 @@ export function ExperimentsPage() {
                     {add("实验记录")}
                   </div>
                   {!version.runs.length && <p className="text-text-secondary">这个版本还没有实验记录。</p>}
-                  {version.runs.map((r) => (
-                    <article key={r.id} className={card}>
+                  {[...version.runs].reverse().map((r) => (
+                    <article key={r.id} className="lab-card experiment-run">
                       <header className="flex items-center justify-between gap-3">
-                        <div>
+                        <div className="run-title">
                           <h4 className="font-semibold">
                             {r.name}
                             {r.config && <span className="run-type">{r.config.type}</span>}
                           </h4>
-                          <small className="text-text-secondary">{new Date(r.created).toLocaleString()}</small>
+                          <small className="text-text-secondary">
+                            {r.config && <>{r.config.values.model} · </>}
+                            {new Date(r.created).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
+                          </small>
                         </div>
-                        {edit({ kind: "实验记录", item: r })}
+                        <div className="dataset-bar">
+                          {(r.config || r.params) && (
+                            <button
+                              type="button"
+                              className={button}
+                              aria-haspopup="dialog"
+                              onClick={() => setSettingsRun(r)}
+                            >
+                              训练参数
+                            </button>
+                          )}
+                          <button
+                            className={button}
+                            onClick={() => open({ kind: "实验记录", item: r, showResults: true })}
+                          >
+                            {r.results ? "编辑结果" : "记录结果"}
+                          </button>
+                          {edit({ kind: "实验记录", item: r })}
+                        </div>
                       </header>
-                      {r.config && (
-                        <dl className="run-summary">
-                          {loraFields.map(([key, label]) => (
-                            <div key={key}>
-                              <dt>{label}</dt>
-                              <dd>{r.config!.values[key]}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      )}
-                      {[
-                        ["模型", r.config ? "" : r.model],
-                        ["参数", r.params],
-                        ["指标", r.metrics],
-                        ["备注", r.notes],
-                      ].map(
-                        ([label, value]) =>
-                          value && (
-                            <div className="lab-row" key={label}>
-                              <span className="text-text-secondary">{label}</span>
-                              <span className="min-w-0">{value}</span>
-                            </div>
-                          ),
+                      {(r.results || (!r.config && r.model) || r.metrics || r.notes) && (
+                        <details className="run-details">
+                          <summary>实验详情</summary>
+                            {r.results && <ResultContent results={r.results} validation={version.validation} />}
+                            {[
+                              ["模型", r.config ? "" : r.model],
+                              ["指标", r.metrics],
+                              ["备注", r.notes],
+                            ].map(
+                              ([label, value]) =>
+                                value && (
+                                  <div className="lab-row" key={label}>
+                                    <span className="text-text-secondary">{label}</span>
+                                    <span className="min-w-0">{value}</span>
+                                  </div>
+                                ),
+                            )}
+                        </details>
                       )}
                     </article>
                   ))}
@@ -340,14 +384,45 @@ export function ExperimentsPage() {
         )}
       </div>
       <dialog
+        aria-labelledby="run-settings-title"
+        className="lab-modal run-settings-modal"
+        ref={settingsDialog}
+        onClose={() => setSettingsRun(undefined)}
+      >
+        <form className="lab-form" method="dialog">
+          <h2 id="run-settings-title" ref={settingsTitle} tabIndex={-1}>
+            <span><SlidersHorizontal size={18} /></span>
+            训练参数
+            {settingsRun?.config && <small className="run-type">{settingsRun.config.type}</small>}
+          </h2>
+          {settingsRun && <p className="text-text-secondary">{settingsRun.name}</p>}
+          {settingsRun?.config && (
+            <dl className="run-summary">
+              {loraFields.map(([key, label]) => (
+                <div key={key}>
+                  <dt>{label}</dt>
+                  <dd>{settingsRun.config?.values[key]}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {settingsRun?.params && <p className="run-extra-params">{settingsRun.params}</p>}
+          <footer>
+            <button className={button + " lab-end"}>关闭</button>
+          </footer>
+        </form>
+      </dialog>
+      <dialog
         aria-labelledby="lab-dialog-title"
-        data-new-run={editor?.kind === "实验记录" && !editor.item}
+        data-new-run={editor?.kind === "实验记录" && (!editor.item || !!resultRun)}
         ref={dialog}
         onClose={() => setEditor(undefined)}
         className={
-          editor?.kind === "实验记录" && !choosingType && !deleting && (!editor.item || editor.item.config)
-            ? "lab-modal run-dialog"
-            : "lab-modal"
+          resultRun
+            ? "lab-modal run-dialog only-results"
+            : editor?.kind === "实验记录" && !choosingType && !deleting && (!editor.item || editor.item.config)
+              ? "lab-modal run-dialog"
+              : "lab-modal"
         }
       >
         {editor && (
@@ -370,13 +445,16 @@ export function ExperimentsPage() {
                   <ChartNoAxesCombined size={18} />
                 )}
               </span>
-              {deleting ? "删除" : editor.item ? "编辑" : "新建"}
-              {editor.kind}
+              {resultRun
+                ? "实验结果 · " + resultRun.name
+                : (deleting ? "删除" : editor.item ? "编辑" : "新建") + editor.kind}
               {editor.kind === "实验记录" && !choosingType && !deleting && (!editor.item || editor.item.config) && (
                 <small className="run-type">LoRA</small>
               )}
             </h2>
-            {choosingType ? (
+            {resultRun ? (
+              <ResultEditor initial={resultRun.results} />
+            ) : choosingType ? (
               <>
                 <p>选择实验类型</p>
                 <button type="button" autoFocus className="run-choice" onClick={() => setChoosingType(false)}>
@@ -403,6 +481,10 @@ export function ExperimentsPage() {
                 )}
                 {editor.kind === "实验记录" && (
                   <>
+                    <details className="run-comparison">
+                      <summary>实验结果 · Markdown</summary>
+                      <ResultEditor initial={editor.item?.results} />
+                    </details>
                     {!editor.item || editor.item.config ? (
                       <div className="run-fields">
                         {loraFields.map(([key, label, defaultValue, kind]) => (
@@ -427,7 +509,7 @@ export function ExperimentsPage() {
                       </>
                     )}
                     <div className="run-results">
-                      {input("评估指标", "metrics", editor.item?.metrics, "例如 F1 = 0.92", true)}
+                      {input("其他指标", "metrics", editor.item?.metrics, "例如 F1 = 0.92", true)}
                       {input("备注", "notes", editor.item?.notes, "实验结论、产物路径等", true)}
                     </div>
                   </>
@@ -440,7 +522,7 @@ export function ExperimentsPage() {
               </p>
             )}
             <footer className="flex gap-2">
-              {editor.item && !deleting && (
+              {editor.item && !deleting && !resultRun && (
                 <button
                   type="button"
                   className={button + " text-error"}

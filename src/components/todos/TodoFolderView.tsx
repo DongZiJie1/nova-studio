@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { FolderOpen, Plus, X } from "lucide-react";
 import type { CreateTodoInput, TodoItem } from "../../lib/tauri-bridge";
 import { TodoDeadline, TaskStatusIcon } from "./TodoTreeCanvas";
@@ -12,12 +12,7 @@ import {
 	topicOf,
 } from "./task-graph";
 import { latestProgress, progressPercent } from "./ProgressTimeline";
-import "./todo-folders.css";
-
-const FRONT_SHAPE =
-	"M .06 .015 H .33 C .405 .015 .405 .17 .49 .17 H .94 Q 1 .17 1 .25 V .93 Q 1 1 .93 1 H .07 Q 0 1 0 .93 V .09 Q 0 .015 .06 .015 Z";
-const BACK_SHAPE =
-	"M .06 .15 H .43 C .50 .15 .52 .015 .59 .015 H .94 Q 1 .015 1 .09 V .93 Q 1 1 .93 1 H .07 Q 0 1 0 .93 V .225 Q 0 .15 .06 .15 Z";
+import { FolderCard } from "../FolderCard";
 
 function FilePreview({ todo, slot }: { todo: TodoItem; slot: number }) {
 	const state = taskState(todo);
@@ -112,7 +107,6 @@ export function TodoFolderView({
 	onCreate,
 	onToggle,
 }: Props) {
-	const shapeId = useId().replace(/:/g, "");
 	const map = new Map<
 		string,
 		{ key: string; label: string; items: TodoItem[] }
@@ -128,21 +122,6 @@ export function TodoFolderView({
 	const active = topic ? map.get(topic) : undefined;
 	return (
 		<>
-			<svg
-				width="0"
-				height="0"
-				className="todo-folder-shapes"
-				aria-hidden="true"
-			>
-				<defs>
-					<clipPath id={`${shapeId}-front`} clipPathUnits="objectBoundingBox">
-						<path d={FRONT_SHAPE} />
-					</clipPath>
-					<clipPath id={`${shapeId}-back`} clipPathUnits="objectBoundingBox">
-						<path d={BACK_SHAPE} />
-					</clipPath>
-				</defs>
-			</svg>
 			<div className="todo-folder-scroll">
 				{groups.length === 0 ? (
 					<div className="todo-empty">
@@ -160,10 +139,6 @@ export function TodoFolderView({
 				) : (
 					<div className="todo-folder-grid">
 						{groups.map((group) => {
-							const hue = [...group.key].reduce(
-								(value, char) => (value * 31 + char.charCodeAt(0)) % 360,
-								215,
-							);
 							const completed = group.items.filter(
 								(item) => item.status === "completed",
 							).length;
@@ -172,80 +147,39 @@ export function TodoFolderView({
 								(item) => deadlineTone(item.dueAt, false) === "overdue",
 							).length;
 							return (
-								<div
-									className="todo-folder"
+								<FolderCard
 									key={group.key}
-									style={
-										{
-											"--folder-hue": hue,
-											"--folder-front-shape": `url(#${shapeId}-front)`,
-											"--folder-back-shape": `url(#${shapeId}-back)`,
-										} as CSSProperties
-									}
+									colorKey={group.key}
+									name={group.label}
+									openLabel={`打开主题：${group.label}，${group.items.length} 项任务`}
+									onOpen={() => onTopic(group.key)}
+									addLabel={`在${group.label}添加任务`}
+									onAdd={() => onCreate({ topic: group.label })}
+									busy={busy}
+									previews={[...group.items].sort(compareTodoDeadline).slice(0, 4).map((todo, slot) => (
+										<FilePreview key={todo.id} todo={todo} slot={slot} />
+									))}
 								>
-									<button
-										className="todo-folder-open"
-										onClick={() => onTopic(group.key)}
-										aria-label={`打开主题：${group.label}，${group.items.length} 项任务`}
+									<small>
+										{group.items.length} 项任务 · {completed} 已完成
+									</small>
+									<span
+										className={`todo-folder-notice${overdue ? " todo-folder-notice-overdue" : ""}`}
 									>
-										<span className="todo-folder-back" />
-										<span className="todo-folder-previews" aria-hidden="true">
-											{[...group.items]
-												.sort(compareTodoDeadline)
-												.slice(0, 4)
-												.map((todo, slot) => (
-													<FilePreview key={todo.id} todo={todo} slot={slot} />
-												))}
-										</span>
-										<span className="todo-folder-front">
-											<span className="todo-folder-glass" aria-hidden="true" />
-											<svg
-												className="todo-folder-rim"
-												viewBox="0 0 1 1"
-												preserveAspectRatio="none"
-												aria-hidden="true"
-											>
-												<path
-													d={FRONT_SHAPE}
-													vectorEffect="non-scaling-stroke"
-												/>
-											</svg>
-											<span className="todo-folder-copy">
-												<strong>{group.label}</strong>
-												<small>
-													{group.items.length} 项任务 · {completed} 已完成
-												</small>
-												<span
-													className={`todo-folder-notice${overdue ? " todo-folder-notice-overdue" : ""}`}
-												>
-													{overdue
-														? `${overdue} 项已逾期`
-														: open.length
-															? `${open.length} 项待处理`
-															: "全部已结束"}
-												</span>
-												<span className="todo-folder-meter" aria-hidden="true">
-													<i
-														style={{
-															width: `${group.items.length ? (completed / group.items.length) * 100 : 0}%`,
-														}}
-													/>
-												</span>
-											</span>
-											<span className="todo-folder-enter">
-												<FolderOpen size={22} />
-											</span>
-										</span>
-									</button>
-									<button
-										className="todo-folder-add"
-										disabled={busy}
-										onClick={() => onCreate({ topic: group.label })}
-										aria-label={`在${group.label}添加任务`}
-									>
-										<Plus size={20} />
-									</button>
-								</div>
+										{overdue
+											? `${overdue} 项已逾期`
+											: open.length
+												? `${open.length} 项待处理`
+												: "全部已结束"}
+									</span>
+									<span className="todo-folder-meter" aria-hidden="true">
+										<i
+											style={{
+												width: `${group.items.length ? (completed / group.items.length) * 100 : 0}%`,
+											}}
+										/>
+									</span>
+								</FolderCard>
 							);
 						})}
 					</div>

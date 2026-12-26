@@ -28,6 +28,7 @@ export function CodeBlock({ language, code, children }: CodeBlockProps) {
       <div className="code-block-header">
         <span className="code-block-lang">{language || "code"}</span>
         <button
+          type="button"
           className="code-block-copy"
           onClick={handleCopy}
           title="Copy code"

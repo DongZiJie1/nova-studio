@@ -88,17 +88,18 @@ function remarkLocalPaths() {
 }
 
 interface MarkdownProps {
+  layoutPlugin?: NonNullable<import("react-markdown").Options["rehypePlugins"]>;
   content: string;
   highlightCode?: boolean;
   image?: React.ComponentType<{ src?: string; alt?: string }>;
 }
 
-export const Markdown = memo(function Markdown({ content, image, highlightCode = true }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, image, highlightCode = true, layoutPlugin = [] }: MarkdownProps) {
   return (
     <div className="md-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, remarkLocalPaths]}
-        rehypePlugins={highlightCode ? [rehypeKatex, rehypeHighlight] : [rehypeKatex]}
+        rehypePlugins={[...layoutPlugin, rehypeKatex, ...(highlightCode ? [rehypeHighlight] : [])]}
         components={{
           ...(image && { img: image }),
           pre: PreBlock,

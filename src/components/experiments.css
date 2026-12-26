@@ -3,7 +3,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: clamp(28px, 6vh, 72px) clamp(20px, 5vw, 84px);
+  padding: clamp(18px, 3vh, 36px) clamp(18px, 3vw, 56px);
   color: var(--color-text-primary);
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -11,7 +11,7 @@
   --tint: color-mix(in srgb, var(--color-accent-start) 16%, transparent);
 }
 .lab-inner {
-  max-width: 1080px;
+  max-width: 1640px;
   margin: auto;
 }
 .lab-inner > header {
@@ -21,21 +21,21 @@
   font-size: 25px;
   font-weight: 650;
 }
-.lab-local,
+
 .lab-button,
-.lab-project {
+.lab-version {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
-.lab-local,
+
 .lab p,
 .lab aside h2 {
   font-size: 13px;
   color: var(--color-text-secondary);
 }
 .lab-button,
-.lab-project {
+.lab-version {
   border-radius: 9px;
   cursor: pointer;
   font-size: 13px;
@@ -44,8 +44,7 @@
   border: 1px solid var(--line);
   transition: background 0.15s;
 }
-.lab-button:hover,
-.lab-project:hover {
+.lab-button:hover {
   background: var(--color-bg-glass);
 }
 .lab svg {
@@ -57,7 +56,7 @@
   border-color: transparent;
 }
 .lab-button[aria-pressed="true"],
-.lab-project[aria-pressed="true"] {
+.lab-version[aria-pressed="true"] {
   background: var(--tint);
   color: var(--accent-soft);
 }
@@ -71,84 +70,110 @@
 .lab .lab-primary:hover {
   background: #6673eb;
 }
-.lab-welcome,
+
 .lab-workspace,
 .lab-card {
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--surface-raised);
 }
-.lab-welcome {
+.lab-toolbar,
+.lab-back {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lab-toolbar > span,
+.lab-toolbar > svg,
+.lab-back {
+  color: var(--color-text-secondary);
+}
+.lab-toolbar h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lab-toolbar .lab-end,
+.lab-back {
+  flex-shrink: 0;
+}
+.lab-back {
+  cursor: pointer;
+  gap: 6px;
+}
+.lab-back:hover {
+  color: var(--accent-soft);
+}
+.lab-folders.todo-folder-scroll {
+  --todo-border: var(--line);
+  min-height: calc(100vh - 165px);
+  padding: 20px 24px 48px;
+  border-radius: 16px;
+}
+.lab-folders .todo-folder-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  gap: 60px 32px;
+}
+.lab-folders .todo-folder-copy {
+  width: 100%;
+}
+.lab-folders .todo-folder-notice {
+  white-space: nowrap;
+  text-overflow: ellipsis;
   overflow: hidden;
 }
-.lab-hero {
+.lab-empty {
   display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  align-items: center;
-  gap: 32px;
-  padding: clamp(32px, 5vw, 72px);
-  background: radial-gradient(ellipse at 82% 36%, var(--tint), transparent 65%);
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  min-height: 46vh;
+  text-align: center;
 }
-.lab-hero h2 {
-  font-size: clamp(22px, 2.2vw, 30px);
+.lab-empty h2 {
+  font-size: 19px;
   font-weight: 600;
 }
-.lab-hero p {
-  margin: 14px 0 28px;
-  max-width: 23em;
-  line-height: 1.9;
-  font-size: 15px;
-}
-.lab-hero .lab-primary {
-  padding: 11px 21px;
-  font-size: 14px;
-}
-.lab-chart {
-  width: 100%;
-  color: var(--color-accent-start);
-}
-.lab-guide {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--line);
-  padding: 36px 0;
-}
-.lab-guide > div {
-  padding: 0 clamp(16px, 4vw, 60px);
-}
-.lab-guide > div + div {
-  border-left: 1px solid var(--line);
-}
-.lab-guide svg,
+.lab-empty > svg,
 .lab-card svg {
   color: var(--accent-soft);
 }
-.lab-guide h3 {
-  margin: 14px 0 5px;
-  font-size: 16px;
-  font-weight: 600;
-}
 .lab-workspace {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  min-height: 55vh;
+  grid-template-columns: clamp(220px, 18vw, 292px) minmax(0, 1fr);
 }
 .lab-workspace aside {
-  padding: 24px 14px;
   border-right: 1px solid var(--line);
+  padding: 18px 12px;
 }
 .lab aside h2 {
-  margin: 4px 12px 16px;
+  margin: 6px 12px 14px;
+  font-weight: 600;
 }
-.lab-project {
+.lab-version {
   width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 10px;
   text-align: left;
-  padding: 11px 12px;
+  padding: 12px;
   border-color: transparent;
   margin-bottom: 4px;
 }
+.lab-version span {
+  font-weight: 600;
+  font-size: 14px;
+}
+.lab-version small {
+  grid-column: 2;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.lab-version:hover {
+  background: var(--surface-control-hover);
+}
 .lab-detail {
-  padding: 28px;
+  padding: 20px 24px;
   min-width: 0;
 }
 .lab-detail > * + * {
@@ -197,14 +222,14 @@
   gap: 18px;
   --danger: #cf3448;
 }
-.lab-form h2 {
+.lab-form > h2 {
   display: flex;
   align-items: center;
   gap: 11px;
   font-size: 17px;
   font-weight: 600;
 }
-.lab-form h2 span {
+.lab-form > h2 span {
   display: grid;
   place-items: center;
   width: 34px;
@@ -217,7 +242,7 @@
   font-size: 13px;
   font-weight: 500;
 }
-.lab-form :is(input, textarea) {
+.lab-form :is(input:not([type="checkbox"]), textarea) {
   display: block;
   padding: 10px 12px;
   margin-top: 7px;
@@ -229,10 +254,10 @@
     border-color 0.15s,
     box-shadow 0.15s;
 }
-.lab-form :is(input, textarea):hover {
+.lab-form :is(input:not([type="checkbox"]), textarea):hover {
   border-color: var(--color-text-muted);
 }
-.lab-form :is(input, textarea):focus {
+.lab-form :is(input:not([type="checkbox"]), textarea):focus {
   outline: none;
   border-color: var(--color-accent-start);
   box-shadow: 0 0 0 3px var(--tint);
@@ -279,42 +304,47 @@
 .lab-form .lab-button:active {
   filter: brightness(0.92);
 }
-@media (max-width: 850px) {
-  .lab-workspace,
-  .lab-hero {
-    grid-template-columns: 1fr;
+@media (min-width: 851px) {
+  .lab-workspace aside {
+    border-right: none;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: 90vh;
+    overflow: auto;
   }
-  .lab-chart {
-    display: none;
+  .lab-detail {
+    border-left: 1px solid var(--line);
+    margin-left: -1px;
+  }
+}
+@media (max-width: 850px) {
+  .lab-workspace {
+    grid-template-columns: minmax(0, 1fr);
   }
   .lab-workspace aside {
     border-right: none;
     border-bottom: 1px solid var(--line);
     padding: 12px;
   }
-  .lab-project {
+  .lab-workspace nav {
+    display: flex;
+    gap: 8px;
+    overflow: auto;
+  }
+  .lab-version {
+    flex-shrink: 0;
     width: auto;
-    max-width: 100%;
+    max-width: 90%;
   }
   .lab-detail {
-    padding: 18px;
+    padding: 16px;
   }
-}
-@media (max-width: 600px) {
-  .lab-guide {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    padding: 24px 12px;
+  .lab-toolbar h1 {
+    font-size: 18px;
   }
-  .lab-guide > div + div {
-    border: none;
-  }
-  .lab-guide svg {
-    float: left;
-    margin: 6px 16px 10px 0;
-  }
-  .lab-guide h3 {
-    margin: 0;
+  .lab-folders.todo-folder-scroll {
+    padding-inline: 10px;
   }
 }
 .dataset-bar {
@@ -493,7 +523,8 @@
   outline: none;
 }
 .lab-modal[data-new-run="true"]::backdrop,
-.lab-modal.dataset-view::backdrop {
+.lab-modal.dataset-view::backdrop,
+.lab-modal.run-settings-modal::backdrop {
   background: color-mix(in srgb, var(--color-bg-primary) 38%, transparent);
   -webkit-backdrop-filter: blur(22px) saturate(84%) brightness(0.92);
   backdrop-filter: blur(22px) saturate(84%) brightness(0.92);
@@ -587,9 +618,9 @@
   padding: 15px 20px 18px;
   justify-content: center;
 }
-@media (max-width: 680px) {
-  .lab-detail > .grid {
-    grid-template-columns: 1fr;
+@container (min-width: 1050px) {
+  .dataset-rows[data-compact="true"]:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .json-switch {
@@ -768,4 +799,154 @@
   .run-summary {
     grid-template-columns: 1fr;
   }
+}
+.run-comparison {
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--color-bg-glass);
+  border: 1px solid var(--line);
+}
+.run-comparison summary {
+  padding: 12px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent-soft);
+}
+.lab-modal.only-results {
+  width: min(860px, 94vw);
+}
+.run-comparison .result-editor {
+  padding: 0 14px 14px;
+}
+.result-editor {
+  min-width: 0;
+}
+.result-editor small,
+.result-content > h5 {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.result-editor .dataset-bar {
+  margin-bottom: 10px;
+}
+.lab-form .result-editor textarea,
+.result-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(180px, 45vh, 520px);
+  margin: 0;
+  padding: 16px;
+  background: var(--color-bg-glass);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: auto;
+}
+.lab-form .result-editor textarea {
+  font: 14px / 1.7 var(--font-mono);
+  resize: vertical;
+}
+.result-content {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding: 14px 0 4px;
+}
+.result-content > h5 {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+.lab .md-body p {
+  font-size: inherit;
+  color: inherit;
+}
+.lab .md-body h1 {
+  font-size: 1.45em;
+  white-space: normal;
+}
+.lab .md-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lab .md-body img {
+  max-width: 100%;
+}
+
+.experiment-run > header {
+  flex-wrap: wrap;
+}
+.run-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-title h4 {
+  font-size: 16px;
+  margin-bottom: 3px;
+}
+.lab-modal.run-settings-modal {
+  width: min(620px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+.run-settings-modal .lab-form {
+  gap: 12px;
+}
+.run-settings-modal h2:focus {
+  outline: none;
+}
+.run-settings-modal footer {
+  display: flex;
+  justify-content: flex-end;
+}
+.run-settings-modal .run-summary {
+  margin-top: 0;
+}
+.run-extra-params {
+  white-space: pre-wrap;
+}
+.experiment-run .lab-row {
+  background: var(--tint);
+  border-radius: 8px;
+  padding: 10px 14px;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+:is(.result-preview, .result-content) > .md-body:has(> .result-table) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 18px;
+}
+:is(.result-preview, .result-content) .md-body:has(> .result-table) > * {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-block: 0;
+}
+:is(.result-preview, .result-content) .md-body > .result-table {
+  flex: 1 1 340px;
+}
+.result-table > :first-child {
+  margin-top: 0;
+}
+.result-table .md-table-scroll {
+  margin: 8px 0 4px;
+}
+.result-table .md-table-scroll table {
+  min-width: 100%;
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.result-table .md-table-scroll :is(td, th) {
+  padding: 7px 12px;
+}
+
+.run-details {
+  margin-top: 12px;
+}
+.run-details > summary {
+  width: fit-content;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+}
+.run-details > summary:hover {
+  color: var(--accent-soft);
 }

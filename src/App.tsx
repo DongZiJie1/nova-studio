@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
+import "./components/todos/todo-folders.css";
 import "./components/layout/pixel-night.css";
 import { AppShell } from "./components/layout/AppShell";
 import { NovaIntro } from "./components/layout/NovaIntro";
