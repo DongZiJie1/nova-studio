@@ -50,13 +50,13 @@ struct RunOutcome {
 /// Prefer the text the automation prompt asks the model to wrap in
 /// `<run_summary>`; fall back to the whole message when it is missing.
 fn extract_run_summary(text: &str) -> Option<String> {
-	if let Some(start) = text.find("<run_summary>") {
-		let rest = &text[start + "<run_summary>".len()..];
-		if let Some(end) = rest.find("</run_summary>") {
-			let inner = rest[..end].trim();
-			if !inner.is_empty() {
-				return Some(inner.to_string());
-			}
+	// The assistant may quote the formatting instructions or draft an earlier
+	// answer. The final complete block is authoritative, including a no-news run.
+	if let Some((before_end, _)) = text.rsplit_once("</run_summary>") {
+		if let Some((_, body)) = before_end.rsplit_once("<run_summary>") {
+			let summary = body.trim();
+			// Older prompts literally included this separator between the tags.
+			return (!summary.is_empty() && summary != "与").then(|| summary.to_owned());
 		}
 	}
 	let trimmed = text.trim();
@@ -334,7 +334,7 @@ impl Scheduler {
 		// session file so earlier research stays in context on every fire.
 		let reuse_session = task.session_mode == scheduled_tasks::SESSION_MODE_REUSE;
 		let reuse_file = resolve_reuse_session_file(&task);
-		if reuse_session {
+		if reuse_session && task.proactive.is_none() {
 			if let Some(file) = task.session_file.as_deref() {
 				if reuse_file.is_none() {
 					log::warn!(
@@ -401,23 +401,22 @@ impl Scheduler {
 				return;
 			}
 		}
-		let request = SpawnRequest {
-			cwd: task.project_path.clone(),
-			worktree_enabled: task.worktree_enabled && !reuse_session,
-			parent_agent_id: None,
-			model: task.model.clone(),
-			provider: task.provider.clone(),
-			args: proactive::args(&task, reuse_file.clone()),
-			depth: 0,
-		};
-
-		let spawned = match (reuse_file.as_deref(), task.last_session_id.as_deref()) {
-			(Some(_), Some(session_id)) => {
-				self.manager
-					.spawn_continuing_session(request, session_id)
-					.await
+		let spawned = if let Some(work) = &task.proactive {
+			crate::persistent_agents::open_bot(&self.manager, &work.bot_id).await
+		} else {
+			let request = SpawnRequest {
+				cwd: task.project_path.clone(),
+				worktree_enabled: task.worktree_enabled && !reuse_session,
+				parent_agent_id: None,
+				model: task.model.clone(),
+				provider: task.provider.clone(),
+				args: proactive::args(&task, reuse_file.clone()),
+				depth: 0,
+			};
+			match (reuse_file.as_deref(), task.last_session_id.as_deref()) {
+				(Some(_), Some(session_id)) => self.manager.spawn_continuing_session(request, session_id).await,
+				_ => self.manager.spawn(request).await,
 			}
-			_ => self.manager.spawn(request).await,
 		};
 		match spawned {
 			Ok(info) => {
@@ -430,29 +429,22 @@ impl Scheduler {
 					self.advance_schedule(&task.id, scheduled_slot, advance);
 					return;
 				};
+				let _bot_turn = if task.proactive.is_some() { Some(process.prompt_lock.lock().await) } else { None };
 				let mut events = process.subscribe();
-				if let Err(error) = self
-					.manager
-					.set_tool_permission_mode(&agent_id, task.permission_mode.clone())
-					.await
-				{
-					if task.proactive.is_some() {
-						self.mark_run_error(&task.id, &run.id, Some(&agent_id), &error);
-						self.advance_schedule(&task.id, scheduled_slot, advance);
-						let _ = self.manager.stop(&agent_id).await;
-						return;
+				let sent = if task.proactive.is_some() {
+					process.send_command(&crate::rpc_types::RpcCommand::Prompt {
+						id: None, message: prompt, images: None, file_references: None,
+						collaboration_context: None, background_agent_ids: None,
+					})
+				} else {
+					// Bot permissions are initialized when the shared conversation opens.
+					if let Err(error) = self.manager.set_tool_permission_mode(&agent_id, task.permission_mode.clone()).await {
+						log::warn!("[scheduler] set_tool_permission_mode failed: {error}");
 					}
-					log::warn!("[scheduler] set_tool_permission_mode failed: {error}");
-				}
-				let _ = self
-					.manager
-					.set_session_name(&agent_id, task.title.clone())
-					.await;
-				match self
-					.manager
-					.send_prompt(&agent_id, prompt, None, None, None)
-					.await
-				{
+					let _ = self.manager.set_session_name(&agent_id, task.title.clone()).await;
+					self.manager.send_prompt(&agent_id, prompt, None, None, None).await
+				};
+				match sent {
 					Ok(()) => {
 						self.stamp_run_started(
 							&task.id,
@@ -473,6 +465,7 @@ impl Scheduler {
 								match tokio::time::timeout_at(deadline, events.recv()).await {
 									Ok(event) => event,
 									Err(_) => {
+										let _ = self.manager.abort(&agent_id).await;
 										outcome.error = Some("主动工作超过 30 分钟，已停止".into());
 										break;
 									}
@@ -523,15 +516,17 @@ impl Scheduler {
 							}
 						}
 
-						// Fire-and-forget runs must not keep an idle runtime alive
-						// until the next fire; the session file keeps the context.
-						if let Err(error) = self.manager.stop(&agent_id).await {
-							log::warn!("[scheduler] unable to stop {agent_id} after run: {error}");
+						// A Bot may already have a manual turn waiting on its prompt lock.
+						if task.proactive.is_none() {
+							if let Err(error) = self.manager.stop(&agent_id).await {
+								log::warn!("[scheduler] unable to stop {agent_id} after run: {error}");
+							}
 						}
 					}
 					Err(error) => {
 						self.mark_run_error(&task.id, &run.id, Some(&agent_id), &error);
 						self.advance_schedule(&task.id, scheduled_slot, advance);
+						if task.proactive.is_some() { return; }
 						if let Err(stop_error) = self.manager.stop(&agent_id).await {
 							log::warn!("[scheduler] unable to stop {agent_id} after failure: {stop_error}");
 						}
@@ -778,6 +773,14 @@ mod tests {
 		assert!(resolve_reuse_session_file(&task_for_session(SESSION_MODE_REUSE, None)).is_none());
 
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn summary_uses_final_block_even_when_no_finding_is_reported() {
+		let text = "格式 <run_summary> 与 </run_summary>，草稿 <run_summary><finding>草稿</finding></run_summary>\n<run_summary>本轮无新增</run_summary>";
+		assert_eq!(super::extract_run_summary(text).as_deref(), Some("本轮无新增"));
+		assert_eq!(super::extract_run_summary("普通结果").as_deref(), Some("普通结果"));
+		assert_eq!(super::extract_run_summary("<run_summary> 与 </run_summary>"), None);
 	}
 
 	#[test]

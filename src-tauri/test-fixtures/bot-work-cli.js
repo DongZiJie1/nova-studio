@@ -36,7 +36,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       discard: [], defer: [],
     }) : agentId.startsWith("temporary-")
       ? JSON.stringify({ decision: "notify", text: "Nova 筛选后的消息" })
-      : "<run_summary><finding>新发现 https://example.org/release</finding>已检查</run_summary>";
+      : "格式 <run_summary> 与 </run_summary>\n<run_summary><finding>新发现 https://example.org/release</finding><scores>4,2,5</scores>已检查</run_summary>";
     send({ type: "message_start", message: {role: "assistant"} });
     send({ type: "message_end", message: {role: "assistant", content: [{type: "text", text}]} });
     send({ type: "agent_settled" });

@@ -39,6 +39,7 @@ pub struct AgentManager {
     persistence_lock: Arc<Mutex<()>>,
     host: Mutex<Option<Arc<NovaHostProcess>>>,
     personal_lock: Mutex<()>,
+    bot_activation: Mutex<()>,
     attention_slot: tokio::sync::Semaphore,
     checks: std::sync::Mutex<HashMap<String,i64>>,
     login: Mutex<werss::Login>,
@@ -136,6 +137,7 @@ impl AgentManager {
             persistence_lock: Arc::new(Mutex::new(())),
             host: Mutex::new(None),
             personal_lock: Mutex::new(()),
+            bot_activation: Mutex::new(()),
             attention_slot: tokio::sync::Semaphore::new(1),
             checks: std::sync::Mutex::new(HashMap::new()),
             login: Mutex::new(werss::Login::default()),
@@ -280,6 +282,11 @@ impl AgentManager {
         if let Some(personal) = legacy_by_session.get(PERSONAL_SESSION_ID) {
             records.entry(PERSONAL_AGENT_ID.into()).or_insert_with(|| personal.clone());
         }
+        for record in legacy_by_session.values().filter(|r| r.id.starts_with("agent-bot-")) {
+            if record.session_file.as_ref().is_some_and(|file| std::path::Path::new(file).is_file()) {
+                records.entry(record.id.clone()).or_insert_with(|| record.clone());
+            }
+        }
         for (id, record) in records.iter_mut() {
             if let Some(info) = self.worktrees.get(id).await {
                 record.project_cwd = Some(info.project_cwd.clone());
@@ -318,8 +325,15 @@ impl AgentManager {
         }
         let mut catalog: NovaSessionCatalog = serde_json::from_slice(&output.stdout)
             .map_err(|error| format!("Nova returned invalid session catalog: {error}"))?;
-        // Segments belong to the personal timeline and must never acquire a second writer.
-        catalog.sessions.retain(|item| !item.session_id.starts_with("nova-personal-"));
+        // Only the stable anchor may own a writer for a segmented conversation.
+        catalog.sessions.retain(|item| {
+            let id = &item.session_id;
+            !id.starts_with("nova-personal-") && !id.strip_prefix("bot-").is_some_and(|suffix| {
+                suffix.split_at_checked(36).is_some_and(|(bot, rest)| {
+                    Uuid::parse_str(bot).is_ok() && rest.strip_prefix('-').is_some_and(|s| Uuid::parse_str(s).is_ok())
+                })
+            })
+        });
         Ok(catalog)
     }
 
@@ -448,6 +462,7 @@ impl AgentManager {
         // they stop so a refresh cannot make an active conversation disappear.
         records.retain(|id, record| {
             id == PERSONAL_AGENT_ID
+                || (id.starts_with("agent-bot-") && record.session_file.as_ref().is_some_and(|f| std::path::Path::new(f).is_file()))
                 || catalog_ids.contains(id)
                 || running_ids.contains(id)
                 || record
@@ -852,6 +867,11 @@ impl AgentManager {
         persist: bool,
     ) -> Result<AgentInfo, String> {
         let agent_id = record.id.clone();
+        if let Some(id) = agent_id.strip_prefix("agent-bot-") {
+            let name = crate::persistent_agents::bot_name(id)?;
+            record.name = Some(name);
+            record.args = vec!["--persistent-agent".into(), id.into()];
+        }
         let mut extra_args = record.args.clone();
         // Restored sessions may live in a configured or project-specific
         // directory that differs from the current Nova defaults. Opening the
@@ -955,6 +975,13 @@ impl AgentManager {
             }
         }
 
+        let process = Arc::new(process);
+        if agent_id.starts_with("agent-bot-") {
+            if let Err(error) = self.enable_bot_tools(&process).await {
+                let _ = process.stop().await;
+                return Err(error);
+            }
+        }
         if let (Some(provider), Some(model_id)) = (record.provider.as_ref(), record.model.as_ref())
         {
             process.send_command(&RpcCommand::SetModel {
@@ -1027,7 +1054,7 @@ impl AgentManager {
         self.agents
             .write()
             .await
-            .insert(agent_id.clone(), Arc::new(process));
+            .insert(agent_id.clone(), process);
         if persist {
             self.records.write().await.insert(agent_id.clone(), record);
             self.persist_records().await?;
@@ -1057,7 +1084,32 @@ impl AgentManager {
         Ok(info)
     }
 
+    pub async fn ensure_bot(&self, id: &str, cwd: String) -> Result<AgentInfo, String> {
+        let _guard = self.bot_activation.lock().await;
+        let session = format!("bot-{id}");
+        let agent = format!("agent-{session}");
+        if self.records.read().await.contains_key(&agent) {
+            if let Some(process) = self.get_process(&agent).await {
+                if process.is_alive().await {
+                    return self.get_info(&agent).await;
+                }
+                self.agents.write().await.remove(&agent);
+            }
+            return self.activate_locked(&agent).await;
+        }
+        self.spawn_inner(SpawnRequest {
+            cwd, parent_agent_id: None, worktree_enabled: false, model: None, provider: None,
+            args: None,
+            depth: 0,
+        }, Some(session)).await
+    }
+
     pub async fn activate(&self, agent_id: &str) -> Result<AgentInfo, String> {
+        let _guard = if agent_id.starts_with("agent-bot-") { Some(self.bot_activation.lock().await) } else { None };
+        self.activate_locked(agent_id).await
+    }
+
+    async fn activate_locked(&self, agent_id: &str) -> Result<AgentInfo, String> {
         if let Some(agent) = self.get_process(agent_id).await {
             // The frontend can be reloaded while the process remains alive.
             // Always replay history when the user selects an existing process.
@@ -1086,6 +1138,32 @@ impl AgentManager {
         file_references: Option<Vec<FileReference>>,
         background_agent_ids: Option<Vec<String>>,
     ) -> Result<(), String> {
+        if agent_id.starts_with("agent-bot-") {
+            if self.get_process(agent_id).await.is_none() { self.activate(agent_id).await?; }
+            let process = self.get_process(agent_id).await.ok_or("Bot 未启动")?;
+            let _guard = process.prompt_lock.lock().await;
+            let mut events = process.subscribe();
+            process.send_command(&RpcCommand::Prompt {
+                id: None, message, images, file_references, collaboration_context: None, background_agent_ids,
+            })?;
+            let result = tokio::time::timeout(std::time::Duration::from_secs(1800), async {
+                loop {
+                    let event = events.recv().await.map_err(|e| e.to_string())?;
+                    match event["type"].as_str() {
+                        Some("agent_settled") => return Ok(()),
+                        Some("response") if event["command"] == "prompt" && event["success"] == false =>
+                            return Err(event["error"].as_str().unwrap_or("Bot 无法开始任务").to_string()),
+                        _ => {}
+                    }
+                }
+            }).await;
+            if let Ok(value) = result {
+                let _ = process.send_command(&RpcCommand::GetMessages { id: None });
+                return value;
+            }
+            self.abort(agent_id).await?;
+            return Err("Bot 对话超时".into());
+        }
         let _personal_guard = if agent_id == PERSONAL_AGENT_ID {
             let guard = self.personal_lock.lock().await;
             let needs_activation = match self.get_process(agent_id).await {
@@ -1353,6 +1431,13 @@ impl AgentManager {
         if agent_id == PERSONAL_AGENT_ID {
             return Err("Nova 的持续对话不支持重置或分支".into());
         }
+        if agent_id.starts_with("agent-bot-") {
+            let process = self.get_process(agent_id).await.ok_or("Bot 未启动")?;
+            let _guard = process.prompt_lock.lock().await;
+            let id = Uuid::new_v4().to_string();
+            self.request_agent_command(process.clone(), RpcCommand::NewSession { id: Some(id.clone()) }, &id, 30).await?;
+            return process.send_command(&RpcCommand::GetMessages { id: None });
+        }
         let agents = self.agents.read().await;
         let agent = agents.get(agent_id).ok_or("Agent not found")?;
         agent.send_command(&RpcCommand::NewSession { id: None })?;
@@ -1360,8 +1445,9 @@ impl AgentManager {
         agent.send_command(&RpcCommand::GetState { id: None })
     }
 
-    pub async fn personal_history_page(&self, before: String) -> Result<serde_json::Value, String> {
-        let agent = self.get_process(PERSONAL_AGENT_ID).await.ok_or("Nova 尚未初始化")?;
+    pub async fn personal_history_page(&self, before: String, agent_id: &str) -> Result<serde_json::Value, String> {
+        if agent_id != PERSONAL_AGENT_ID && !agent_id.starts_with("agent-bot-") { return Err("不是持续会话".into()); }
+        let agent = self.get_process(agent_id).await.ok_or("Nova 尚未初始化")?;
         let id = Uuid::new_v4().to_string();
         let data = self.request_agent_command(agent, RpcCommand::GetHistoryPage { id: id.clone(), before }, &id, 30).await?;
         let mut response = serde_json::json!({"data":data});
@@ -1453,6 +1539,17 @@ impl AgentManager {
         agent.send_command(&RpcCommand::SetModel { id: None, provider, model_id })
     }
 
+    // Wait for the Bot runtime to acknowledge its policy before the first prompt.
+    // The tool list is still restricted by the saved Bot profile.
+    async fn enable_bot_tools(&self, process: &Arc<AgentProcess>) -> Result<(), String> {
+        let id = Uuid::new_v4().to_string();
+        let command = RpcCommand::SetToolPermissionMode {
+            id: Some(id.clone()),
+            mode: crate::scheduled_tasks::proactive::BOT_PERMISSION_MODE.into(),
+        };
+        self.request_agent_command(process.clone(), command, &id, 15).await.map(|_| ())
+    }
+
     /// Switch the tool permission mode for an agent's session
     pub async fn set_tool_permission_mode(&self, agent_id: &str, mode: String) -> Result<(), String> {
         if agent_id == PERSONAL_AGENT_ID {
@@ -1530,6 +1627,9 @@ impl AgentManager {
 
     /// Apply the spawning agent's policy to a freshly created child.
     async fn inherit_permission_mode(&self, child_id: &str, parent_id: &str) -> Result<String, String> {
+        if child_id.starts_with("agent-bot-") {
+            return Ok(crate::scheduled_tasks::proactive::BOT_PERMISSION_MODE.into());
+        }
         let inherited = self.permission_mode(parent_id).await;
         let child = self
             .get_process(child_id)

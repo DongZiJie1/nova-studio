@@ -2942,12 +2942,11 @@ export function AppShell() {
               </div>
             </section>
           )}
-          {profilesOpen && <AgentTeamsPage projects={projects} onOpenSession={handleSelectAgent} onStarted={async (info, prompt, name) => {
-            addAgent({ ...agentStateFromInfo(info), name });
-            addUserMessage(info.id, prompt);
-            await setToolPermissionMode(info.id, defaultToolPermissionMode);
-            await setSessionName(info.id, name);
-            await sendPrompt(info.id, prompt);
+          {profilesOpen && <AgentTeamsPage projects={projects} onOpenSession={handleSelectAgent} onStarted={async (info, name) => {
+            if (!useAgentStore.getState().agents.some(a => a.id === info.id)) {
+              addAgent({ ...agentStateFromInfo(info), name });
+            } else updateAgent(info.id, { name });
+            handleSelectAgent(info.id);
 
           }} />}
           {todosOpen && <TodoPage projects={projects} onRunTodo={handleRunTodo} onOpenSession={(todo) => { if (todo.agentId) handleSelectAgent(todo.agentId); }} />}

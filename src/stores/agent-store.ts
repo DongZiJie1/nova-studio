@@ -834,7 +834,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           // A newly spawned agent asks for history before its first prompt.
           // That empty response can arrive after the optimistic user message,
           // so never replace messages already rendered.
-          if (messages.length === 0 && agent.messages.length > 0) return agent;
+          if (messages.length === 0 && agent.messages.length > 0 && !agentId.startsWith("agent-bot-")) return agent;
           const hydrated = hydrateMessages(messages, feedback);
           const before = typeof event.data?.before === "string" ? event.data.before : undefined;
           const overlap = agent.historyExpanded && before && hydrated.length

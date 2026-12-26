@@ -81,15 +81,15 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
         <span className="agent-section-icon"><Clock3 size={18} /></span>
         <div>
           <h3>主动工作</h3>
-          <p>{job?.nextRunAt ? "下次工作 " + new Date(job.nextRunAt).toLocaleString() : "自动唤醒已关闭"}
+          <p>{dirty ? (enabled ? "保存后自动唤醒" : "保存后关闭自动唤醒") : job?.nextRunAt ? "下次工作 " + new Date(job.nextRunAt).toLocaleString() : "自动唤醒已关闭"}
             {dirty && " · 有未保存的修改"}</p>
         </div>
         <button className="bot-work-switch" type="button" role="switch" aria-checked={enabled}
           aria-label="启用主动工作" disabled={blocked} onClick={() => setDraft({ ...draft, enabled: !enabled })} />
       </div>
       <fieldset disabled={blocked} className="agent-identity-fields">
-        <label>长期目标
-          <textarea rows={4} maxLength={50000} value={goal} placeholder="希望这个 Bot 持续关注什么？哪些变化值得告诉你？"
+        <label>长期目标（选填）
+          <textarea rows={4} maxLength={50000} value={goal} placeholder="留空时按 Bot 最新的身份指令执行。可在这里补充需要持续关注的内容。"
             onChange={(e) => setDraft({ ...draft, goal: e.target.value })} />
         </label>
         {!goal && <div className="bot-work-examples">{templates.map(([name, text]) =>
@@ -117,12 +117,12 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
             if (path) setDraft({ ...draft, projectPath: path });
           })}><FolderOpen size={16} /></button>
         </div>
-        <p>使用已保存的 Bot 身份和工具，按本地时间从开始时刻唤醒，结束时刻不再启动。Studio 需保持运行，每轮消耗模型额度，最长 30 分钟。需要授权的工具仍会询问。</p>
+        <p>使用已保存的 Bot 身份和工具，按本地时间从开始时刻唤醒，结束时刻不再启动。Studio 需保持运行，每轮消耗模型额度，最长 30 分钟。Bot 会自动执行已启用的工具，无需逐次确认。</p>
         {work.report !== "record" && <p>首次使用前请先和 Nova 对话。新发现进入主动消息中心，优先整理可提前唤醒 Nova，仍遵循统一的推送时段和额度。</p>}
         {job && (goal.trim() !== job.prompt || projectPath !== job.projectPath) &&
           <p>更改目标或目录将重新开始工作，清空本计划的运行记录。</p>}
         <div className="bot-work-actions">
-          <button className="todo-primary-button" disabled={!dirty || !goal.trim() || !projectPath || !work.start || !work.end || work.start >= work.end}
+          <button className="todo-primary-button" disabled={!dirty || !projectPath || !work.start || !work.end || work.start >= work.end}
             onClick={() => void action(async () => accept(await invoke<Job>("save_bot_work", { input: draft })))}>保存计划</button>
           {job && <button className="agent-secondary-button" disabled={dirty} onClick={() => void action(async () => {
             await runScheduledTaskNow(job.id);

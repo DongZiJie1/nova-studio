@@ -15,13 +15,14 @@ export interface PersistentAgent {
   instructions: string;
   tools: string[];
   skills: string[];
+  rotationTokens?: number | null;
   createdAt: string;
   updatedAt: string;
   runs: PersistentAgentRun[];
 }
 export type AgentInput = Pick<
   PersistentAgent,
-  "name" | "description" | "instructions" | "tools" | "skills"
+  "name" | "description" | "instructions" | "tools" | "skills" | "rotationTokens"
 > & { id?: string };
 export const listPersistentAgents = () =>
   invoke<PersistentAgent[]>("list_persistent_agents");
@@ -29,8 +30,8 @@ export const savePersistentAgent = (input: AgentInput) =>
   invoke<PersistentAgent>("save_persistent_agent", { input });
 export const deletePersistentAgent = (id: string) =>
   invoke<void>("delete_persistent_agent", { id });
-export const runPersistentAgent = (id: string, cwd: string, prompt: string) =>
-  invoke<AgentInfo>("run_persistent_agent", { id, cwd, prompt });
+export const runPersistentAgent = (id: string) =>
+  invoke<AgentInfo>("run_persistent_agent", { id });
 export const getPersistentAgentMemory = (id: string) =>
   invoke<FactMemoryState>("get_persistent_agent_memory", { id });
 export const archivePersistentAgentMemory = (id: string, factId: string) =>

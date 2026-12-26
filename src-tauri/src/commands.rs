@@ -2150,9 +2150,9 @@ pub async fn new_session(
 #[tauri::command]
 pub async fn personal_history_page(
     state: State<'_, AgentManagerState>,
-    before: String,
+    before: String, agent_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    state.0.personal_history_page(before).await
+    state.0.personal_history_page(before, agent_id.as_deref().unwrap_or(crate::agent_manager::PERSONAL_AGENT_ID)).await
 }
 
 #[tauri::command]

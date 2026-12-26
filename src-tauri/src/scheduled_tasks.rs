@@ -478,7 +478,15 @@ pub fn build_automation_prompt(task: &ScheduledTask, planned_at: Option<&str>) -
 		format!("任务 id：{}", task.id),
 		format!("计划时间：{planned}"),
 		format!("权限模式：{}", task.permission_mode),
-		format!("任务说明：\n{}", task.prompt),
+		if task.proactive.is_some() {
+			let mut instruction = String::from("任务说明：按当前身份指令执行本轮主动工作。");
+			if !task.prompt.trim().is_empty() {
+				instruction.push_str(&format!("\n补充目标：{}", task.prompt));
+			}
+			instruction
+		} else {
+			format!("任务说明：\n{}", task.prompt)
+		},
 	];
 	if let Some(previous) = task
 		.runs
@@ -504,7 +512,7 @@ pub fn build_automation_prompt(task: &ScheduledTask, planned_at: Option<&str>) -
 	}
 	sections.push(format!("本次是第 {} 次自动运行。", completed_runs + 1));
 	sections.push(
-		"执行要求：\n1. 按任务说明独立完成工作，不要等待用户补充。\n2. 先参考上次运行摘要，避免重复已经完成的工作，聚焦新增、变化和待核实的信息。\n3. 完成后总结实际完成的内容、验证结果和仍需处理的问题；缺少证据时不要声称完成。\n4. 结尾用一段简短总结收尾，并用 <run_summary> 与 </run_summary> 包住这段总结；它会保存为下次运行的上文摘要，请控制在 2000 字符以内。\n5. 这是自动化运行，不需要更新普通待办。".to_string(),
+		"执行要求：\n1. 按任务说明独立完成工作，不要等待用户补充。\n2. 先参考上次运行摘要，避免重复已经完成的工作，聚焦新增、变化和待核实的信息。\n3. 完成后总结实际完成的内容、验证结果和仍需处理的问题；缺少证据时不要声称完成。\n4. 只在回复末尾输出一次 <run_summary>本轮实际摘要</run_summary>，替换其中的示例文字，不要复述格式说明；它会保存为下次运行的上文摘要，请控制在 2000 字符以内。\n5. 这是自动化运行，不需要更新普通待办。".to_string(),
 	);
 	if task.proactive.is_some() {
 		sections.push(proactive::INSTRUCTIONS.into());

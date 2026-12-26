@@ -177,9 +177,9 @@ export function AgentCapabilityPicker({
           </span>
           <div>
             <h3>
-              可用工具 <small>{tools.length} 已选择</small>
+              可用工具 <small>{new Set([...tools, "nova_data"]).size} 已启用</small>
             </h3>
-            <p>来自 Agent 当前已注册的工具，包含内置工具和扩展工具。</p>
+            <p>已启用的工具会自动执行，无需逐次确认。内置 nova_data 仅检索此 Bot 的历史。</p>
           </div>
           <button
             className="agent-icon-button"
@@ -226,8 +226,8 @@ export function AgentCapabilityPicker({
                   hint={tool.description}
                   icon={tool.sourceInfo?.source === "builtin" ? Wrench : Puzzle}
                   unavailable={tool.unavailable}
-                  checked={tools.includes(tool.name)}
-                  disabled={disabled}
+                  checked={tool.name === "nova_data" || tools.includes(tool.name)}
+                  disabled={disabled || tool.name === "nova_data"}
                   onChange={(checked) =>
                     onToolsChange(
                       checked

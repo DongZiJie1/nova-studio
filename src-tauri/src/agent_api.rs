@@ -1367,7 +1367,7 @@ async fn send_prompt(
         .await
         .ok_or_else(not_found)?;
     // Queue behind any in-flight ask() on this agent.
-    let _guard = process.prompt_lock.lock().await;
+    let _guard = if agent_id.starts_with("agent-bot-") { None } else { Some(process.prompt_lock.lock().await) };
     state
         .manager
         .send_prompt(
@@ -1633,6 +1633,13 @@ async fn delegate_task(
                 format!("Agent request cycle blocked: target {agent_id} was already visited"),
                 Some(request_id),
             ));
+        }
+        if let Some(bot) = agent_id.strip_prefix("agent-bot-") {
+            if source_agent_id != PERSONAL_AGENT_ID {
+                return Err(api_error(StatusCode::FORBIDDEN, "bot_forbidden", "只有 Nova 可以委派 Bot", Some(request_id)));
+            }
+            crate::persistent_agents::open_bot(&state.manager, bot).await
+                .map_err(|e| api_error(StatusCode::CONFLICT, "bot_unavailable", e, Some(request_id.clone())))?;
         }
         state.manager.get_info(&agent_id).await.map_err(|e| {
             api_error(

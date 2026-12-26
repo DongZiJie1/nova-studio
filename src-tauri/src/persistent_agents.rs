@@ -1,5 +1,5 @@
 use crate::commands::{nova_agent_dir, AgentManagerState, FactMemoryState};
-use crate::rpc_types::{AgentInfo, SpawnRequest};
+use crate::rpc_types::AgentInfo;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,6 +24,8 @@ pub struct PersistentAgent {
     description: String,
     instructions: String,
     tools: Vec<String>,
+    #[serde(default)]
+    rotation_tokens: Option<u32>,
     skills: Vec<String>,
     created_at: String,
     updated_at: String,
@@ -39,6 +41,8 @@ pub struct AgentInput {
     description: String,
     instructions: String,
     tools: Vec<String>,
+    #[serde(default)]
+    rotation_tokens: Option<u32>,
     skills: Vec<String>,
 }
 
@@ -159,6 +163,9 @@ fn save_persistent_agent_at(root: &Path, input: AgentInput) -> Result<Persistent
 }
 
 fn save_persistent_agent_locked(root: &Path, input: AgentInput) -> Result<PersistentAgent, String> {
+    if input.rotation_tokens.is_some_and(|n| !(4096..=2_000_000).contains(&n)) {
+        return Err("会话轮换阈值应在 4096 到 2000000 之间".into());
+    }
     if input.name.trim().is_empty() || input.name.chars().count() > 80 {
         return Err("Agent 名称需要 1–80 个字符".into());
     }
@@ -182,6 +189,7 @@ fn save_persistent_agent_locked(root: &Path, input: AgentInput) -> Result<Persis
         description: input.description,
         instructions: input.instructions,
         tools: input.tools,
+        rotation_tokens: input.rotation_tokens,
         skills: input
             .skills
             .into_iter()
@@ -232,6 +240,7 @@ fn update_bot_basics_at(root: &Path, id: &str, update: BotBasicUpdate) -> Result
         description: update.description.unwrap_or(current.description),
         instructions: update.instructions.unwrap_or(current.instructions),
         tools: update.tools.unwrap_or(current.tools),
+        rotation_tokens: current.rotation_tokens,
         skills: update.skills.unwrap_or(current.skills),
     })
 }
@@ -247,7 +256,12 @@ pub async fn delete_persistent_agent(
 pub async fn delete_bot_with_manager(manager: &crate::agent_manager::AgentManager, id: &str) -> Result<(), String> {
     let profile = read_profile(&directory(id)?)?;
     for run in &profile.runs {
-        if manager.get_process(&run.agent_id).await.is_some() {
+        if run.agent_id == format!("agent-bot-{id}") {
+            if let Some(process) = manager.get_process(&run.agent_id).await {
+                let _turn = process.prompt_lock.try_lock().map_err(|_| "Bot 正在运行，请稍后再删除")?;
+                manager.stop(&run.agent_id).await?;
+            }
+        } else if manager.get_process(&run.agent_id).await.is_some() {
             return Err("请先停止该 Agent 的执行会话，再删除身份与记忆".into());
         }
     }
@@ -260,39 +274,28 @@ pub async fn delete_bot_with_manager(manager: &crate::agent_manager::AgentManage
 pub async fn run_persistent_agent(
     state: State<'_, AgentManagerState>,
     id: String,
-    cwd: String,
-    prompt: String,
 ) -> Result<AgentInfo, String> {
-    if prompt.trim().is_empty() {
-        return Err("请输入任务内容".into());
-    }
-    if !Path::new(&cwd).is_absolute() || !Path::new(&cwd).is_dir() {
-        return Err("请选择有效的项目目录".into());
-    }
-    read_profile(&directory(&id)?)?;
-    let info = state
-        .0
-        .spawn(SpawnRequest {
-            cwd: cwd.clone(),
-            worktree_enabled: false,
-            parent_agent_id: None,
-            model: None,
-            provider: None,
-            args: Some(vec!["--persistent-agent".into(), id.clone()]),
-            depth: 0,
-        })
-        .await?;
-    {
-        let _guard = PROFILE_LOCK.lock().map_err(|e| e.to_string())?;
-        let dir = directory(&id)?;
-        let mut profile = read_profile(&dir)?;
-        profile.runs.push(AgentRun {
+    open_bot(&state.0, &id).await
+}
+
+pub async fn open_bot(manager: &crate::agent_manager::AgentManager, id: &str) -> Result<AgentInfo, String> {
+    let dir = directory(id)?;
+    read_profile(&dir)?;
+    let cwd = crate::scheduled_tasks::proactive::bot_work(id.to_owned())?
+        .map(|task| task.project_path)
+        .filter(|path| Path::new(path).is_dir())
+        .unwrap_or_else(|| dir.to_string_lossy().into_owned());
+    let info = manager.ensure_bot(id, cwd).await?;
+    let _guard = PROFILE_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut current = read_profile(&dir)?;
+    if !current.runs.iter().any(|run| run.agent_id == info.id) {
+        current.runs.push(AgentRun {
             agent_id: info.id.clone(),
-            project_path: cwd,
-            prompt: prompt.clone(),
+            project_path: info.cwd.clone(),
+            prompt: "持续对话".into(),
             created_at: chrono::Utc::now().to_rfc3339(),
         });
-        write_profile(&dir, &profile)?;
+        write_profile(&dir, &current)?;
     }
     Ok(info)
 }
@@ -334,7 +337,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nova-bot-update-{}", uuid::Uuid::new_v4()));
         let created = save_persistent_agent_at(&root, AgentInput {
             id: None, name: "Researcher".into(), description: "Original".into(),
-            instructions: "Original instructions".into(), tools: vec!["read".into()], skills: vec!["search".into()],
+            instructions: "Original instructions".into(), tools: vec!["read".into()], rotation_tokens: None, skills: vec!["search".into()],
         }).unwrap();
         let updated = update_bot_basics_at(&root, &created.id, BotBasicUpdate {
             name: None, description: Some("Updated".into()), instructions: None, tools: None, skills: None,
@@ -361,7 +364,7 @@ mod tests {
             description: "Reviews changes".into(),
             instructions: "Review carefully".into(),
             tools: vec!["read".into()],
-            skills: vec!["review".into()],
+            rotation_tokens: None, skills: vec!["review".into()],
         };
         let mut invalid = input();
         invalid.skills.push("unknown".into());
@@ -398,7 +401,7 @@ mod tests {
             description: "".into(),
             instructions: "Review".into(),
             tools: vec!["read".into()],
-            skills: vec![],
+            rotation_tokens: None, skills: vec![],
             created_at: "now".into(),
             updated_at: "now".into(),
             runs: vec![],

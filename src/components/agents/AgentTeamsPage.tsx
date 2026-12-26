@@ -5,7 +5,7 @@ import {
   Brain,
   Clock3,
   FileText,
-  FolderOpen,
+  MessageCircle,
   Globe,
   History,
   LoaderCircle,
@@ -24,7 +24,7 @@ import { BuiltinBots } from "./BuiltinBots";
 import { BotWorkPanel } from "./BotWorkPanel";
 import { AgentCapabilityPicker } from "./AgentCapabilityPicker";
 import { AgentInstructionsEditor } from "./AgentInstructionsEditor";
-import { open } from "@tauri-apps/plugin-dialog";
+
 import {
   archivePersistentAgentMemory,
   deletePersistentAgent,
@@ -56,14 +56,14 @@ export function AgentTeamsPage({
   onOpenSession,
 }: {
   projects: Array<{ path: string; name: string }>;
-  onStarted: (info: AgentInfo, prompt: string, name: string) => Promise<void>;
+  onStarted: (info: AgentInfo, name: string) => Promise<void>;
   onOpenSession: (id: string) => void;
 }) {
   const [items, setItems] = useState<PersistentAgent[]>([]);
   const [draft, setDraft] = useState<AgentInput | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<
-    "identity" | "instructions" | "capabilities" | "memory" | "proactive" | "history" | "run"
+    "identity" | "instructions" | "capabilities" | "memory" | "proactive" | "history"
   >("identity");
   const [workDirty, setWorkDirty] = useState(false);
   const [query, setQuery] = useState("");
@@ -72,8 +72,7 @@ export function AgentTeamsPage({
   const [error, setError] = useState<string | null>(null);
   const [memory, setMemory] = useState<FactMemoryState | null>(null);
   const [memoryLoading, setMemoryLoading] = useState(false);
-  const [project, setProject] = useState(projects[0]?.path ?? "");
-  const [prompt, setPrompt] = useState("");
+
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [pendingChoice, setPendingChoice] = useState<
     PersistentAgent | null | undefined
@@ -94,6 +93,7 @@ export function AgentTeamsPage({
           instructions: current.instructions,
           tools: current.tools,
           skills: current.skills,
+          rotationTokens: current.rotationTokens,
           id: current.id,
         }) !== JSON.stringify(draft)
       : true);
@@ -168,6 +168,7 @@ export function AgentTeamsPage({
       instructions: item.instructions,
       tools: [...item.tools],
       skills: [...item.skills],
+      rotationTokens: item.rotationTokens,
       id: item.id,
     });
   };
@@ -186,6 +187,11 @@ export function AgentTeamsPage({
       setBusy(false);
     }
   };
+  const chat = () => action(async () => {
+    if (!selected || !draft || dirty) return;
+    await onStarted(await runPersistentAgent(selected), draft.name);
+    await refresh();
+  });
   const save = () =>
     action(async () => {
       if (!draft) return;
@@ -201,6 +207,7 @@ export function AgentTeamsPage({
         instructions: value.instructions,
         tools: value.tools,
         skills: value.skills,
+        rotationTokens: value.rotationTokens,
         id: value.id,
       });
     });
@@ -295,7 +302,7 @@ export function AgentTeamsPage({
                     <strong>{item.name}</strong>
                     <small>{item.description || "全局持久化 Agent"}</small>
                     <span className="agent-profile-meta">
-                      {item.tools.length} 个工具<span>·</span>
+                      {new Set([...item.tools, "nova_data"]).size} 个工具<span>·</span>
                       {item.skills.length} 个技能
                     </span>
                   </span>
@@ -356,11 +363,11 @@ export function AgentTeamsPage({
                 {selected && (
                   <button
                     className="agent-secondary-button"
-                    disabled={busy}
-                    onClick={() => setTab("run")}
+                    disabled={busy || dirty}
+                    onClick={() => void chat()}
                   >
-                    <Play size={14} />
-                    运行
+                    <MessageCircle size={14} />
+                    对话
                   </button>
                 )}
                 <button
@@ -424,7 +431,7 @@ export function AgentTeamsPage({
                 }}
               >
                 <History size={14} />
-                执行记录
+                历史会话
                 {current?.runs.length ? (
                   <small>{current.runs.length}</small>
                 ) : null}
@@ -478,6 +485,13 @@ export function AgentTeamsPage({
                         }
                       />
                     </label>
+                    <label>
+                      <span>会话轮换阈值（Token）</span>
+                      <input type="number" min={4096} max={2000000} disabled={busy}
+                        value={draft.rotationTokens ?? ""} placeholder="默认 150000"
+                        onChange={event => setDraft({ ...draft, rotationTokens: event.target.value ? Number(event.target.value) : null })} />
+                      <small>下次接收消息时检查。接近模型窗口上限会提前轮换，历史仍可检索。</small>
+                    </label>
                   </div>
                   <div className="agent-summary-grid">
                     <button onClick={() => setTab("instructions")}>
@@ -490,7 +504,7 @@ export function AgentTeamsPage({
                     <button onClick={() => setTab("capabilities")}>
                       <Wrench size={18} />
                       <span>
-                        可用工具<strong>{draft.tools.length} 个工具</strong>
+                        可用工具<strong>{new Set([...draft.tools, "nova_data"]).size} 个工具</strong>
                       </span>
                       <ArrowUpRight size={14} />
                     </button>
@@ -649,21 +663,21 @@ export function AgentTeamsPage({
                       <History size={18} />
                     </span>
                     <div>
-                      <h3>执行记录</h3>
-                      <p>每次任务都有独立会话，点击查看完整执行过程。</p>
+                      <h3>历史会话</h3>
+                      <p>手动对话、主动工作和 Nova 委派共用当前会话。打开持续对话可查看更早的记录。</p>
                     </div>
                   </div>
                   {!current?.runs.length ? (
                     <div className="agent-section-empty">
                       <History size={28} strokeWidth={1.3} />
-                      <strong>还没有执行记录</strong>
-                      <p>选择项目，交给它第一个任务。</p>
+                      <strong>还没有历史会话</strong>
+                      <p>开始对话后，消息会保存在这个 Bot 的会话中。</p>
                       <button
                         className="agent-secondary-button"
-                        onClick={() => setTab("run")}
+                        disabled={busy || dirty} onClick={() => void chat()}
                       >
-                        <Play size={14} />
-                        发起任务
+                        <MessageCircle size={14} />
+                        开始对话
                       </button>
                     </div>
                   ) : (
@@ -671,7 +685,7 @@ export function AgentTeamsPage({
                       <button
                         className="agent-history-row"
                         key={run.agentId}
-                        onClick={() => onOpenSession(run.agentId)}
+                        onClick={() => run.agentId.startsWith("agent-bot-") ? void chat() : onOpenSession(run.agentId)}
                       >
                         <span className="agent-history-icon">
                           <Play size={16} />
@@ -691,98 +705,7 @@ export function AgentTeamsPage({
                   )}
                 </section>
               )}
-              {tab === "run" && selected && (
-                <section className="agent-run-panel">
-                  <div className="agent-config-section-heading">
-                    <span className="agent-section-icon">
-                      <Play size={18} />
-                    </span>
-                    <div>
-                      <h3>发起任务</h3>
-                      <p>选择一个项目，为 {draft.name} 创建新的独立会话。</p>
-                    </div>
-                  </div>
-                  <label>
-                    <span>项目</span>
-                    <div className="agent-project-picker">
-                      <select
-                        aria-label="执行项目"
-                        value={project}
-                        disabled={busy}
-                        onChange={(event) => setProject(event.target.value)}
-                      >
-                        <option value="">选择项目…</option>
-                        {[
-                          ...new Map(
-                            [
-                              ...projects,
-                              ...(project &&
-                              !projects.some((item) => item.path === project)
-                                ? [{ path: project, name: project }]
-                                : []),
-                            ].map((item) => [item.path, item]),
-                          ).values(),
-                        ].map((item) => (
-                          <option key={item.path} value={item.path}>
-                            {item.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        className="agent-secondary-button"
-                        disabled={busy}
-                        aria-label="选择项目文件夹"
-                        onClick={() =>
-                          void action(async () => {
-                            const path = await open({
-                              directory: true,
-                              multiple: false,
-                            });
-                            if (typeof path === "string") setProject(path);
-                          })
-                        }
-                      >
-                        <FolderOpen size={16} />
-                        浏览
-                      </button>
-                    </div>
-                  </label>
-                  <label>
-                    <span>任务内容</span>
-                    <textarea
-                      rows={7}
-                      disabled={busy}
-                      value={prompt}
-                      placeholder="描述你希望这个 Agent 完成的任务…"
-                      onChange={(event) => setPrompt(event.target.value)}
-                    />
-                  </label>
-                  <div className="agent-run-footer">
-                    <span>
-                      {dirty
-                        ? "请先保存配置修改，再运行任务。"
-                        : "使用已保存的身份、工具、技能与独立记忆。"}
-                    </span>
-                    <button
-                      className="todo-primary-button"
-                      disabled={busy || dirty || !project || !prompt.trim()}
-                      onClick={() =>
-                        void action(async () => {
-                          const info = await runPersistentAgent(
-                            selected,
-                            project,
-                            prompt,
-                          );
-                          await onStarted(info, prompt, draft.name);
-                        })
-                      }
-                    >
-                      <Play size={15} />
-                      {busy ? "正在创建会话…" : "运行 Agent"}
-                    </button>
-                  </div>
-                </section>
-              )}
+
             </div>
           </div>
         )}

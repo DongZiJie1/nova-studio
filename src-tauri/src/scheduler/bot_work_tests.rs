@@ -82,6 +82,12 @@ async fn isolated_bot_scheduler_roundtrip() {
         )
     };
     let job = save(input("跟踪官方博客", "direct", true)).unwrap();
+    assert_eq!(job.permission_mode, "allow");
+    let mut legacy = proactive::read_for(&job.id).unwrap();
+    legacy.items[0].permission_mode = "ask".into();
+    proactive::write_for(&job.id, &legacy).unwrap();
+    proactive::recover().unwrap();
+    assert_eq!(bot_work(bot.clone()).unwrap().unwrap().permission_mode, "allow");
     let next = job.next_run_at.clone();
     assert!(next.is_some() && proactive::all().unwrap().items.len() == 1);
     assert!(scheduled_tasks::read_scheduled_task_state()
@@ -115,6 +121,9 @@ async fn isolated_bot_scheduler_roundtrip() {
         serde_json::from_slice(&std::fs::read(Path::new(&dir).join("inbox.json")).unwrap()).unwrap()
     };
     assert_eq!(queue()["items"][0]["status"], "pending");
+    assert_eq!(queue()["items"][0]["event"]["summary"], "新发现 https://example.org/release");
+    assert_eq!(queue()["items"][0]["event"]["scores"]["importance"], 4);
+    assert_eq!(first.runs[0].summary.as_deref(), Some("<finding>新发现 https://example.org/release</finding><scores>4,2,5</scores>已检查"));
     assert!(queue()["items"][0]["event"]["urgent"] == true);
     let slot = DateTime::parse_from_rfc3339(first.next_run_at.as_ref().unwrap())
         .unwrap()
@@ -131,6 +140,17 @@ async fn isolated_bot_scheduler_roundtrip() {
     assert_ne!(load().next_run_at, next);
     assert_eq!(load().runs.len(), 2);
     assert_eq!(load().session_file, first.session_file);
+    let chat = crate::persistent_agents::open_bot(&manager, &bot).await.unwrap();
+    assert_eq!(Some(&chat.id), first.last_agent_id.as_ref());
+    assert_eq!(chat.session_file, first.session_file);
+    let process = manager.get_process(&chat.id).await.unwrap();
+    let held = process.prompt_lock.lock().await;
+    let turn = manager.send_prompt(&chat.id, "手动消息".into(), None, None, None);
+    tokio::pin!(turn);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut turn).await.is_err());
+    drop(held);
+    tokio::time::timeout(std::time::Duration::from_secs(3), turn).await.unwrap().unwrap();
+    manager.stop(&chat.id).await.unwrap();
     let record = save(input("只留记录", "record", true)).unwrap();
     assert!(record.session_file.is_none() && record.runs.is_empty());
     fire(record).await.unwrap();
@@ -152,6 +172,19 @@ async fn isolated_bot_scheduler_roundtrip() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
+    let mut enabled = false;
+    for call in calls.iter().filter(|c| c["agentId"] == chat.id) {
+        match call["type"].as_str() {
+            Some("agent_create") => enabled = false,
+            Some("set_tool_permission_mode") => {
+                assert_eq!(call["mode"], "allow");
+                enabled = true;
+            }
+            Some("prompt") => assert!(enabled, "Bot prompt preceded permission setup"),
+            _ => {}
+        }
+    }
+    assert!(enabled);
     assert_eq!(
         calls
             .iter()

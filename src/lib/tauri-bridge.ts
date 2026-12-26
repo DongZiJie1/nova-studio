@@ -231,8 +231,8 @@ export async function startNewSession(agentId: string): Promise<void> {
   return invoke("new_session", { agentId });
 }
 
-export function personalHistoryPage(before: string) {
-  return invoke<{ messages: import("./rpc-types").PersistedRpcMessage[]; feedback: Record<string, "up" | "down">; before?: string }>("personal_history_page", { before });
+export function personalHistoryPage(before: string, agentId?: string) {
+  return invoke<{ messages: import("./rpc-types").PersistedRpcMessage[]; feedback: Record<string, "up" | "down">; before?: string }>("personal_history_page", { before, agentId });
 }
 
 export async function requestMessages(agentId: string): Promise<void> {
