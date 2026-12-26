@@ -27,7 +27,7 @@ type Run = {
   notes: string;
   created: number;
 };
-type Version = { id: string; name: string; train: string | string[]; validation: DatasetPaths; runs: Run[] };
+type Version = { id: string; name: string; background?: string; train: string | string[]; validation: DatasetPaths; runs: Run[] };
 type Project = { id: string; name: string; versions: Version[] };
 type Editor =
   | { kind: "项目"; item?: Project }
@@ -99,13 +99,15 @@ export function ExperimentsPage() {
     } else {
       let versions: Version[];
       if (editor.kind === "版本") {
+        const background = field("background");
+        if (!deleting && !editor.item && !background) return setError("请填写实验背景");
         const train = data.getAll("train").map((value) => String(value).trim()),
           validation = data.getAll("validation").map((value) => String(value).trim());
         if (!deleting && (!train.length || train.some((path) => !path) || !validation.length || validation.some((path) => !path)))
           return setError("请填写训练集和验证集");
         if (!deleting && new Set(train).size !== train.length) return setError("请移除重复的训练集");
         if (!deleting && new Set(validation).size !== validation.length) return setError("请移除重复的验证集");
-        versions = update(project!.versions, { id, name, train, validation, runs: editor.item?.runs ?? [] }, deleting);
+        versions = update(project!.versions, { id, name, background, train, validation, runs: editor.item?.runs ?? [] }, deleting);
       } else if (resultRun) {
         const runs = update(
           version!.runs,
@@ -180,13 +182,13 @@ export function ExperimentsPage() {
       </button>
     );
   }
-  function input(label: string, k: string, value = "", hint = "", multi = false) {
+  function input(label: string, k: string, value = "", hint = "", multi = false, required = k === "name") {
     const props = {
       name: k,
       autoFocus: k === "name",
       defaultValue: value,
       placeholder: hint,
-      required: k === "name",
+      required,
       className: "w-full mt-1 bg-bg-glass border border-border-glass rounded-lg p-2 text-text-primary",
     };
     return (
@@ -309,10 +311,15 @@ export function ExperimentsPage() {
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-semibold">{version.name}</h2>
-                    {edit({ kind: "版本", item: version })}
-                  </div>
+                  <header>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-semibold">{version.name}</h2>
+                      {edit({ kind: "版本", item: version })}
+                    </div>
+                    {version.background && (
+                      <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{version.background}</p>
+                    )}
+                  </header>
                   <DatasetGroup
                     train={version.train}
                     validation={version.validation}
@@ -471,6 +478,14 @@ export function ExperimentsPage() {
                 {input(editor.kind + "名称", "name", editor.item?.name, "请输入" + editor.kind + "名称")}
                 {editor.kind === "版本" && (
                   <>
+                    {input(
+                      editor.item ? "实验背景" : "实验背景（必填）",
+                      "background",
+                      editor.item?.background,
+                      "说明这个版本要验证什么，或与上一版本相比改了什么",
+                      true,
+                      !editor.item,
+                    )}
                     <DatasetFields
                       train={editor.item?.train}
                       validation={editor.item?.validation}
