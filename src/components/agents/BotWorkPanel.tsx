@@ -11,7 +11,7 @@ type Work = {
   interval: number;
   start: string;
   end: string;
-  report: "nova" | "direct" | "record";
+  report: "direct" | "record";
 };
 type Job = ScheduledTask & { proactive: Work };
 type Draft = { enabled: boolean; goal: string; projectPath: string; work: Work };
@@ -42,7 +42,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
     const next: Draft = value
       ? { enabled: value.enabled, goal: value.prompt, projectPath: value.projectPath, work: value.proactive }
       : { enabled: false, goal: "", projectPath: defaultPath,
-          work: { botId: bot.id, interval: 24, start: "09:00", end: "22:00", report: "nova" } };
+          work: { botId: bot.id, interval: 24, start: "09:00", end: "22:00", report: "direct" } };
     setJob(value);
     setDraft(next);
     setSaved(next);
@@ -104,7 +104,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
         </div>
         <div className="bot-work-row">
           <label>汇报方式<select value={work.report} onChange={(e) => change({ report: e.target.value as Work["report"] })}>
-            <option value="nova">交给 Nova 判断</option><option value="direct">优先整理</option>
+            <option value="direct">Bot 自主发送</option>
             <option value="record">仅记录</option>
           </select></label>
           <label>工作目录<select value={projectPath} onChange={(e) => setDraft({ ...draft, projectPath: e.target.value })}>
@@ -118,7 +118,7 @@ export function BotWorkPanel({ bot, projects, profileDirty, onDirty, onOpenSessi
           })}><FolderOpen size={16} /></button>
         </div>
         <p>使用已保存的 Bot 身份和工具，按本地时间从开始时刻唤醒，结束时刻不再启动。Studio 需保持运行，每轮消耗模型额度，最长 30 分钟。Bot 会自动执行已启用的工具，无需逐次确认。</p>
-        {work.report !== "record" && <p>首次使用前请先和 Nova 对话。新发现进入主动消息中心，优先整理可提前唤醒 Nova，仍遵循统一的推送时段和额度。</p>}
+        {work.report !== "record" && <p>首次使用前请先和 Nova 对话。Bot 结合自己的历史会话和记忆决定是否发送。原文显示在 Nova 对话中，仍遵循统一的推送时段和额度。</p>}
         {job && (goal.trim() !== job.prompt || projectPath !== job.projectPath) &&
           <p>更改目标或目录将重新开始工作，清空本计划的运行记录。</p>}
         <div className="bot-work-actions">

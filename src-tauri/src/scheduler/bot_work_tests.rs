@@ -157,21 +157,20 @@ async fn isolated_bot_scheduler_roundtrip() {
     assert!(load().runs[0].summary.as_ref().unwrap().contains("新发现"));
     assert_eq!(queue()["items"].as_array().unwrap().len(), 1);
     let nova = save(input("岗位", "nova", true)).unwrap();
+    assert_eq!(nova.proactive.as_ref().unwrap().report, proactive::Report::Direct);
     fire(nova).await.unwrap();
     assert_eq!(queue()["items"].as_array().unwrap().len(), 2);
     assert_eq!(manager.curate(true, true).await.unwrap(), 1);
-    assert_eq!(notice(&mut events).await, "Nova 整合后的消息");
+    assert_eq!(notice(&mut events).await, "新发现 https://example.org/release");
     assert_eq!(manager.curate(true, true).await.unwrap(), 0);
-    assert!(queue()["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|i| i["status"] == "sent"));
+    assert_eq!(queue()["items"][0]["status"], "sent");
+    assert_eq!(queue()["items"][1]["status"], "discarded");
     let calls: Vec<Value> = std::fs::read_to_string(Path::new(&dir).join("rpc.jsonl"))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
+    assert!(!calls.iter().any(|c| c["agentId"].as_str().unwrap_or("").starts_with("temporary-")));
     let mut enabled = false;
     for call in calls.iter().filter(|c| c["agentId"] == chat.id) {
         match call["type"].as_str() {
@@ -193,7 +192,7 @@ async fn isolated_bot_scheduler_roundtrip() {
         1
     );
     assert!(calls.iter().any(|c| c["customType"] == "nova_studio.attention"
-        && c["content"] == "【Bot 汇报 · 观察员】\n\nNova 整合后的消息"));
+        && c["content"] == "【Bot 汇报 · 观察员】\n\n新发现 https://example.org/release"));
     assert!(calls.iter().any(|c| c["persistentAgentId"] == bot
         && c["sessionPath"] == first.session_file.as_ref().unwrap().as_str()));
     assert!(calls.iter().any(

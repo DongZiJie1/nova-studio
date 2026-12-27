@@ -58,7 +58,7 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
   }, [refresh]);
   const act = async (id?: string) => {
     setBusy(true);
-    setNote(id ? "" : "Nova 正在整理候选消息…");
+    setNote(id ? "" : "正在处理消息…");
     try {
       if (id) {
         await invoke("dismiss_inbox_item", { id });
@@ -88,7 +88,7 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
             onClick={() => void act()}><Sparkles size={15} />立即整理</button>
         </div>
       </header>
-      <p className="inbox-hint">通常等候 30 分钟再整理，优先线索可提前处理。自动推送时段 09:00–22:00，每天最多 3 条，批次间隔至少 2 小时。手动整理可在此限制外立即发送至主对话，最多 2 条。</p>
+      <p className="inbox-hint">自定义 Bot 自主决定是否发送，原文优先投递。其他线索通常等候 30 分钟再整理。自动推送时段 09:00–22:00，每天最多 3 条，批次间隔至少 2 小时。手动整理可在此限制外立即发送至主对话，最多 2 条。</p>
       <nav aria-label="按处理状态筛选">
         {(Object.keys(filters) as Array<keyof typeof filters>).map((tab) =>
           <button key={tab} aria-pressed={filter === tab} onClick={() => setFilter(tab)}>
@@ -108,10 +108,10 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
               <time>{date(entry.created)}</time>
             </div>
             <p>{ev.summary || ev.text || ev.todo?.title || ev.tag}</p>
-            {entry.message && <details><summary>查看 Nova 原文</summary><p>{entry.message}</p></details>}
+            {entry.message && <details><summary>查看已发送内容</summary><p>{entry.message}</p></details>}
             <footer>
-              <span>{entry.status === "pending" ? entry.retryAt > now ? "延后至 " + date(entry.retryAt) : "等待整理 · " + date(entry.expires) + " 到期"
-                : entry.status === "ready" ? "已整理，等待发送" : (entry.status === "sent" ? "已采用 · " : "已过滤 · ") + entry.reason}</span>
+              <span>{entry.status === "pending" ? entry.retryAt > now ? "延后至 " + date(entry.retryAt) : (ev.kind === "bot" ? "等待发送 · " : "等待整理 · ") + date(entry.expires) + " 到期"
+                : entry.status === "ready" ? "等待发送" : (entry.status === "sent" ? "已采用 · " : "已过滤 · ") + entry.reason}</span>
               {entry.status === "pending" && <button disabled={busy} onClick={() => void act(entry.id)}>忽略</button>}
             </footer>
           </li>
