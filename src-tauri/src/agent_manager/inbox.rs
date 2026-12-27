@@ -51,7 +51,7 @@ fn unchanged_reminder(item: &Item, event: &Value, now: i64) -> bool {
         && now - item.created < 2 * DAY
 }
 
-const LIMIT: usize = 3;
+const DAILY_LIMIT: usize = 10;
 const BATCH: usize = 16;
 const HALF_HOUR: i64 = 1800;
 const DAY: i64 = 86400;
@@ -205,13 +205,15 @@ impl Inbox {
     }
 
     fn remaining(&self, now: DateTime<Local>) -> usize {
-        LIMIT.saturating_sub(self.sent_today(now))
+        DAILY_LIMIT.saturating_sub(self.sent_today(now))
     }
 
     fn allowed(&self, now: DateTime<Local>, manual: bool) -> bool {
+        if self.remaining(now) == 0 {
+            return false;
+        }
         manual
             || ((9..22).contains(&now.hour())
-                && self.remaining(now) > 0
                 && self
                     .history
                     .last()
@@ -498,7 +500,12 @@ impl AgentManager {
             };
         };
         let now = Local::now();
-        if !self.inbox_access(false, |q| Ok(q.due(now, manual, woken)))? {
+        if !self.inbox_access(false, |q| {
+            if manual && q.remaining(now) == 0 {
+                return Err(format!("今天已发送 {DAILY_LIMIT} 条主动消息，请明天再试"));
+            }
+            Ok(q.due(now, manual, woken))
+        })? {
             return Ok(0);
         }
         if !self.inbox_idle().await? {
@@ -529,11 +536,7 @@ impl AgentManager {
         now: DateTime<Local>,
         manual: bool,
     ) -> Result<usize, String> {
-        let budget = if manual {
-            2
-        } else {
-            snapshot.remaining(now).min(2)
-        };
+        let budget = snapshot.remaining(now).min(2);
         if snapshot.outbox.is_empty() {
             let mut batch = snapshot.pending(now.timestamp());
             let plan = if let Some(plan) = Plan::bot_messages(&batch, budget) {
@@ -762,19 +765,36 @@ mod tests {
     fn automatic_limits_are_per_message_and_across_sources() {
         let mut q = queue(2);
         let now = at(13, 30);
-        for n in 0..3 {
+        for n in 0..10 {
             q.history.push(Receipt {
                 at: now.timestamp() - 7200,
                 text: n.to_string(),
             });
-            assert_eq!(q.remaining(now), 2 - n);
+            assert_eq!(q.remaining(now), 9 - n);
         }
         assert!(!q.due(now, false, true));
+        assert!(!q.due(now, true, true));
         q.history.remove(0);
         assert!(q.due(now, false, true));
         q.history.last_mut().unwrap().at += 1;
         assert!(!q.due(now, false, true));
-        assert_eq!(q.remaining(now + chrono::Duration::days(1)), 3);
+        assert_eq!(q.remaining(now + chrono::Duration::days(1)), 10);
+    }
+
+    #[test]
+    fn previous_six_full_days_do_not_reduce_today_quota() {
+        let mut q = queue(1);
+        let now = at(13, 30);
+        for day in (1..=6).rev() {
+            for n in 0..10 {
+                q.history.push(Receipt {
+                    at: (now - chrono::Duration::days(day)).timestamp(),
+                    text: format!("{day}-{n}"),
+                });
+            }
+        }
+        assert_eq!(q.remaining(now), 10);
+        assert!(q.due(now, false, true));
     }
 
     #[test]

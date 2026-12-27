@@ -88,7 +88,7 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
             onClick={() => void act()}><Sparkles size={15} />立即整理</button>
         </div>
       </header>
-      <p className="inbox-hint">自定义 Bot 自主决定是否发送，原文优先投递。其他线索通常等候 30 分钟再整理。自动推送时段 09:00–22:00，每天最多 3 条，批次间隔至少 2 小时。手动整理可在此限制外立即发送至主对话，最多 2 条。</p>
+      <p className="inbox-hint">自定义 Bot 自主决定是否发送，原文优先投递。其他线索通常等候 30 分钟再整理。自动推送时段 09:00–22:00，所有来源每天合计最多 10 条，批次间隔至少 2 小时。手动整理不受时段和间隔限制，每次最多 2 条，计入每日额度。</p>
       <nav aria-label="按处理状态筛选">
         {(Object.keys(filters) as Array<keyof typeof filters>).map((tab) =>
           <button key={tab} aria-pressed={filter === tab} onClick={() => setFilter(tab)}>
