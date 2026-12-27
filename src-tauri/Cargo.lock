@@ -2312,15 +2312,19 @@ dependencies = [
 
 [[package]]
 name = "nova-studio"
-version = "2.2.0"
+version = "2.3.3"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "cron",
+ "dom_query",
  "env_logger",
  "log",
+ "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2329,6 +2333,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tokio",
  "tower",
+ "url",
  "uuid",
 ]
 
@@ -2914,6 +2919,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]

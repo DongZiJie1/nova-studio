@@ -1,9 +1,10 @@
-import { memo, useRef, useState } from "react";
+import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { User, FileText, FileCode, FileJson, FileType, Image as ImageIcon, File, ChevronRight, Wrench, Copy, Check, ThumbsUp, ThumbsDown, GitFork, MessageCircle, Route, RotateCcw, Info } from "lucide-react";
 import type { ChatMessage as ChatMessageData, ToolCall } from "../../stores/agent-store";
 import type { AgentAvatarId } from "../../lib/agent-avatars";
 import { NovaAvatarImage } from "../common/NovaAvatarImage";
 import { useSettingsStore } from "../../stores/settings-store";
+import { formatMessageTime, localMidnight, subscribeDay } from "./message-time.ts";
 import { Markdown } from "./Markdown";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
@@ -109,13 +110,6 @@ function UserAvatar() {
   </div>;
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export function ToolCallList({ tools }: { tools: ToolCall[] }) {
   const grouped = tools.length > 4;
   const [expanded, setExpanded] = useState(false);
@@ -160,6 +154,11 @@ export function ToolCallList({ tools }: { tools: ToolCall[] }) {
   );
 }
 
+export function MessageTime({ timestamp }: { timestamp: number }) {
+  const today = useSyncExternalStore(subscribeDay, localMidnight);
+  return formatMessageTime(timestamp, today);
+}
+
 export const ChatMessage = memo(function ChatMessage({
   message,
   userLabel = "You",
@@ -188,14 +187,18 @@ export const ChatMessage = memo(function ChatMessage({
   fileChanges?: TurnFileChange[];
 }) {
   const [copied, setCopied] = useState(false);
-  if (message.role === "notice") {
+  if (message.role === "notice" && !message.proactive) {
     const isError = /^(?:Error:|错误[:：]|失败[:：])/i.test(message.content.trim());
     // System-level remark about the session (e.g. a turn stopped by the runtime limit).
     return (
       <div className="msg-row msg-row-special">
         <div className={`msg-notice ${isError ? "msg-notice-error" : ""}`} role="status">
           <Info size={13} />
-          <span>{message.content}</span>
+          <span>
+            {message.authorLabel && <strong>{message.authorLabel} · </strong>}
+            <span style={{ whiteSpace: "nowrap", fontWeight: 400 }}><MessageTime timestamp={message.timestamp} /></span>
+            {" · "}{message.content}
+          </span>
         </div>
       </div>
     );
@@ -227,11 +230,13 @@ export const ChatMessage = memo(function ChatMessage({
           <NovaAvatarImage avatarId={avatarId} />
         </div>
       )}
-      <div className="msg-column">
-        <div className="msg-meta">
-          <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
-          <span className="msg-time">{formatTime(message.timestamp)}</span>
-        </div>
+      <div className="msg-column" title={formatMessageTime(message.timestamp)}>
+        {(isUser ? message.sourceAgentId : message.authorLabel || message.proactive) && (
+          <div className="msg-meta">
+            <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
+          </div>
+        )}
+
         {isUser && message.attachments && message.attachments.length > 0 && (
           <div className="msg-attachments" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
             {message.attachments.slice(0, MAX_ICONS).map((att, i) => {
@@ -291,7 +296,7 @@ export const ChatMessage = memo(function ChatMessage({
         </div>
         {message.role === "agent_result" && message.sourceAgentId && (
           <div className="agent-result-links" aria-label="子 Agent 结果操作">
-            <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "chat")}><MessageCircle size={13} />查看会话 / Diff</button>
+            <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "chat")}><MessageCircle size={13} />打开 Worker 会话</button>
             <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "trajectory")}><Route size={13} />查看工具轨迹</button>
           </div>
         )}
@@ -314,7 +319,7 @@ export const ChatMessage = memo(function ChatMessage({
             }}>{copied ? <Check size={14} /> : <Copy size={14} />}</button>
             <button type="button" className={message.feedback === "up" ? "message-response-action-active message-response-action-up" : ""} title="有帮助" aria-label="有帮助" aria-pressed={message.feedback === "up"} onClick={() => onFeedback?.(message, message.feedback === "up" ? null : "up")}><ThumbsUp size={14} />{message.feedback === "up" && <span>已赞</span>}</button>
             <button type="button" className={message.feedback === "down" ? "message-response-action-active message-response-action-down" : ""} title="没有帮助" aria-label="没有帮助" aria-pressed={message.feedback === "down"} onClick={() => onFeedback?.(message, message.feedback === "down" ? null : "down")}><ThumbsDown size={14} />{message.feedback === "down" && <span>已踩</span>}</button>
-            <button type="button" title="从此回复分叉会话" aria-label="从此回复分叉会话" disabled={!message.entryId} onClick={() => onFork?.(message)}><GitFork size={14} /></button>
+            {onFork && <button type="button" title="从此回复分叉会话" aria-label="从此回复分叉会话" disabled={!message.entryId} onClick={() => onFork?.(message)}><GitFork size={14} /></button>}
           </div>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { isDarkTheme } from "./stores/ui-store";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -9,7 +10,7 @@ const rootEl = document.getElementById("root") as HTMLElement;
 try {
   const persistedUi = JSON.parse(localStorage.getItem("nova-ui") ?? "{}");
   const persistedTheme = persistedUi?.state?.theme;
-  document.documentElement.dataset.theme = persistedTheme === "midnight" ? "midnight" : "arctic-dawn";
+  document.documentElement.dataset.theme = isDarkTheme(persistedTheme) ? "midnight" : "arctic-dawn";
 } catch {
   document.documentElement.dataset.theme = "arctic-dawn";
 }

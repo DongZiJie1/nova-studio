@@ -1,3 +1,4 @@
+import { TodoImage } from "./TodoImages.tsx";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronUp, LoaderCircle, Pencil, Plus, Trash2, X } from "lucide-react";
 import type { ProgressEntry, TodoItem } from "../../lib/tauri-bridge";
@@ -248,7 +249,7 @@ function ProgressContent({ content }: { content: string }) {
         className={`todo-progress-entry-content${expanded ? "" : " is-collapsed"}`}
       >
         <div ref={bodyRef}>
-          <Markdown content={content} />
+          <Markdown image={TodoImage} content={content} />
         </div>
       </div>
       {overflowing && (

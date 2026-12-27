@@ -16,9 +16,9 @@ const TABS: { id: MemoryTab; label: string }[] = [
 ];
 
 const TAB_DESCRIPTIONS: Record<MemoryTab, string> = {
-  profile: "用户档案是 Nova 每次新会话开始前读取的长期记忆。",
-  facts: "从会话中抽取的事实：按适用性分组，可置顶或归档，写入统一走 nova memory。",
-  suggestions: "会话结束时评审产出的画像晋升建议，接受后才会写入用户档案。",
+  profile: "将长期偏好、目标和承诺保存在用户档案里。",
+  facts: "Nova 从对话中提炼的事实，可按适用性查看、置顶或归档。",
+  suggestions: "Nova 从事实中整理出长期记忆建议。接受后会写入用户档案。",
 };
 
 /** 画像 tab — the pre-v2.1 memory editor, unchanged apart from the page header
@@ -47,7 +47,7 @@ function ProfileMemoryPanel() {
   const submit = async (event: FormEvent) => { event.preventDefault(); if (!title.trim() || !content.trim()) return; setSaving(true); try { setState(await saveUserMemory({ sectionId: editing === "new" ? undefined : editing?.id, title, content })); cancel(); setError(null); } catch (reason) { setError(String(reason)); } finally { setSaving(false); } };
 
   return <>
-    <div className="settings-card personalization-status-card"><div className="settings-card-copy"><h2>使用记忆</h2><p>{state.enabled ? "Nova 会在每次新会话开始前读取这份用户档案。" : "记忆已停用，不会读取或更新用户档案。"}</p></div><button type="button" className={`personalization-toggle ${state.enabled ? "personalization-toggle-on" : ""}`} disabled={loading || saving} onClick={() => void setUserMemoryEnabled(!state.enabled).then(setState).catch((reason) => setError(String(reason)))}><span />{state.enabled ? "已开启" : "已停用"}</button></div>
+    <div className="settings-card personalization-status-card"><div className="settings-card-copy"><h2>使用记忆</h2><p>{state.enabled ? "Nova 会使用这份档案来了解你的长期偏好和目标。" : "记忆已停用，不会读取或更新用户档案。"}</p></div><button type="button" className={`personalization-toggle ${state.enabled ? "personalization-toggle-on" : ""}`} disabled={loading || saving} onClick={() => void setUserMemoryEnabled(!state.enabled).then(setState).catch((reason) => setError(String(reason)))}><span />{state.enabled ? "已开启" : "已停用"}</button></div>
     <section className="settings-card personalization-list-card memory-summary-card">
       <div className="personalization-list-header"><div className="settings-card-copy"><h2>用户档案</h2><p>Section 会根据你的身份和偏好自然生长，不使用固定分类。</p><p className="memory-profile-meta">{lastUpdated ? `更新于 ${new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(lastUpdated))}` : "初始为空 · 标题和内容均可自定义"}</p></div><button type="button" className="personalization-save" disabled={!state.enabled} onClick={() => beginEdit("new")}><Plus size={15} />新建 Section</button></div>
       {loading ? <div className="personalization-loading"><LoaderCircle size={16} /> 正在读取…</div> : state.sections.length === 0 ? <p className="personalization-empty">暂无 Section。你可以手动创建，Nova 也会在对话中遇到值得长期保留的信息时创建或更新。</p> : state.sections.map((section) => <section className="memory-summary-section" key={section.id}><div className="memory-summary-heading"><h3>{section.title}</h3><div className="personalization-actions"><button type="button" disabled={!state.enabled} onClick={() => beginEdit(section)} aria-label={`编辑${section.title}`}><Pencil size={14} /></button><button type="button" onClick={() => void deleteUserMemory(section.id).then(setState).catch((reason) => setError(String(reason)))} aria-label={`删除${section.title}`}><Trash2 size={14} /></button></div></div><p>{section.content}</p></section>)}

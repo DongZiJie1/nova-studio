@@ -2,6 +2,9 @@ mod agent_api;
 mod agent_manager;
 mod agent_process;
 mod commands;
+mod datasets;
+mod experiments;
+mod todo_images;
 mod nova_host_process;
 mod rpc_types;
 mod scheduled_tasks;
@@ -67,6 +70,18 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                if let Some(manager) = window.try_state::<AgentManagerState>() {
+                    manager.0.wake_inbox();
+                }
+            }
+            #[cfg(desktop)]
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(pet) = window.get_webview_window("desktop-pet") {
                     let _ = pet.destroy();
@@ -139,6 +154,17 @@ pub fn run() {
 
             // Create the central AgentManager
             let state_path = app.handle().path().app_data_dir()?.join("agents.json");
+            if let Some(directory) = state_path.parent() {
+                std::fs::create_dir_all(directory)?;
+            }
+            let studio_lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(state_path.with_file_name("studio.lock"))?;
+            studio_lock.try_lock()?;
+            app.manage(studio_lock);
             let manager = Arc::new(AgentManager::new(cli_path, state_path));
 
             let restore_manager = manager.clone();
@@ -194,12 +220,27 @@ pub fn run() {
             let manager_ref = app.state::<AgentManagerState>().0.clone();
             tauri::async_runtime::spawn(async move {
                 let mut rx = manager_ref.subscribe_global();
-                while let Ok((agent_id, event)) = rx.recv().await {
+                loop {
+                    let (agent_id, mut event) = match rx.recv().await {
+                        Ok(event) => event,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     log::debug!(
                         "[event] -> frontend: agent={} type={}",
                         agent_id,
                         msg_type(&event)
                     );
+                    if agent_id == "agent-nova-personal" && event["command"] == "get_messages" {
+                        manager_ref.label_old_reports(&mut event);
+                    }
+                    if event["type"] == "personal_attention" && event["heartbeat"] == true {
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            if !window.is_focused().unwrap_or(true) {
+                                let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                            }
+                        }
+                    }
                     let payload = serde_json::json!({
                         "agentId": agent_id,
                         "event": event,
@@ -208,9 +249,53 @@ pub fn run() {
                 }
             });
 
+            let reader = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if let Err(error) = reader.wx_run(false, None).await {
+                        log::warn!("WeChat reader: {error}");
+                    }
+                }
+            });
+            let curator = manager.clone();
+            tauri::async_runtime::spawn(async move { curator.inbox_loop().await });
+            manager.next_builtin_check("heartbeat", 60);
+            let heartbeat_manager = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if let Err(error) = heartbeat_manager.heartbeat().await {
+                        log::warn!("Nova heartbeat failed: {error}");
+                    }
+                    heartbeat_manager.next_builtin_check("heartbeat", 15 * 60);
+                    tokio::time::sleep(std::time::Duration::from_secs(14 * 60)).await;
+                }
+            });
+            let reflection_manager = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if let Err(error) = reflection_manager.reflect_if_due().await {
+                        log::warn!("Nova reflection failed: {error}");
+                    }
+                    reflection_manager.next_builtin_check("reflection", 15 * 60);
+                    tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
+                }
+            });
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if let Err(error) = manager.resume_personal_agent().await {
+                        log::warn!("Failed to resume the personal agent: {error}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            datasets::pick_dataset, datasets::preview_dataset,
+            experiments::read_experiments, experiments::save_experiments,
             persistent_agents::list_persistent_agents,
             persistent_agents::list_installed_agent_skills,
             persistent_agents::list_agent_tools,
@@ -219,6 +304,20 @@ pub fn run() {
             persistent_agents::run_persistent_agent,
             persistent_agents::get_persistent_agent_memory,
             persistent_agents::archive_persistent_agent_memory,
+            commands::ensure_personal_agent,
+            commands::set_personal_workspace,
+            agent_manager::werss::weread_auth,
+            agent_manager::wechat::open_wechat_article,
+            agent_manager::wechat::builtin_bots,
+            agent_manager::wechat::save_wechat_reader,
+            agent_manager::wechat::run_wechat_reader,
+            agent_manager::inbox::inbox_status,
+            agent_manager::inbox::curate_inbox,
+            agent_manager::inbox::dismiss_inbox_item,
+            agent_manager::heartbeat::heartbeat_settings,
+            agent_manager::heartbeat::save_heartbeat,
+            commands::personal_reflection_enabled,
+            commands::set_personal_reflection,
             commands::spawn_agent,
             commands::stop_agent,
             commands::list_agents,
@@ -236,6 +335,7 @@ pub fn run() {
             commands::list_agent_tasks,
             commands::new_session,
             commands::request_messages,
+            commands::personal_history_page,
             commands::fork_session,
             commands::set_message_feedback,
             commands::compact_session,
@@ -272,12 +372,16 @@ pub fn run() {
             commands::set_memory_retrieval_interval,
             commands::resolve_memory_suggestion,
             commands::list_todos,
+            todo_images::save_todo_image,
+            todo_images::read_todo_image,
             commands::create_todo,
             commands::update_todo,
             commands::delete_todo,
             commands::append_todo_progress,
             commands::edit_todo_progress,
             commands::delete_todo_progress,
+            scheduled_tasks::proactive::bot_work,
+            scheduled_tasks::proactive::save_bot_work,
             scheduled_tasks::list_scheduled_tasks,
             scheduled_tasks::create_scheduled_task,
             scheduled_tasks::update_scheduled_task,
@@ -289,6 +393,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let manager = app.state::<AgentManagerState>().0.clone();
                 tauri::async_runtime::block_on(async move {

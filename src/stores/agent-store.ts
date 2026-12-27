@@ -1,3 +1,4 @@
+import { attentionMessage } from "./attention-message";
 import { create } from "zustand";
 import type { ModelCatalog } from "../lib/tauri-bridge";
 import type {
@@ -27,6 +28,7 @@ import {
 } from "../lib/agent-avatars";
 import {
   listAgentTasks,
+  PERSONAL_AGENT_ID,
   requestSessionStats,
   type AgentBatchInfo,
   type AgentTaskInfo,
@@ -52,6 +54,9 @@ export interface MessageAttachment {
 }
 
 export interface ChatMessage {
+  responseId?: string;
+  model?: string;
+  usage?: PersistedRpcMessage["usage"];
   id: string;
   entryId?: string;
   feedback?: "up" | "down";
@@ -62,9 +67,11 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   sourceAgentId?: string;
   authorLabel?: string;
+  proactive?: boolean;
 }
 
 export interface AgentState {
+  currentResponseId?: string;
   id: string;
   parentAgentId: string | null;
   createdBy: string | null;
@@ -78,6 +85,8 @@ export interface AgentState {
   /** Set only on the agent that owns the worktree. */
   worktree: WorktreeInfo | null;
   model: string | null;
+  historyBefore?: string;
+  historyExpanded?: boolean;
   messages: ChatMessage[];
   createdAt: string;
   /** Last chat activity time (ISO-8601), used by the sidebar session list. */
@@ -323,15 +332,20 @@ function parseAttachmentsFromContent(content: string): { attachments: MessageAtt
   return { attachments: attachments.length > 0 ? attachments : undefined, cleanContent };
 }
 
-function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<string, "up" | "down"> = {}): ChatMessage[] {
+export function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<string, "up" | "down"> = {}): ChatMessage[] {
   const hydrated: ChatMessage[] = [];
   const pendingToolCalls = new Map<string, ToolCall>();
   let pendingSourceAgentId: string | undefined;
 
   // get_messages 刷新历史时若每次 nextId()，整棵 ChatHistory 的 React key 全变，
   // 会整表 remount，滚动位置被重置到顶部。用 entryId + 在列表中的序号生成稳定 key。
-  const stableId = (entryId: string | undefined, timestamp: number): string =>
-    `h-${entryId ?? timestamp}-${hydrated.length}`;
+  const occurrences = new Map<string, number>();
+  const stableId = (entryId: string | undefined, timestamp: number): string => {
+    const key = entryId ?? String(timestamp);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    return `h-${key}-${occurrence}`;
+  };
 
   for (const message of messages) {
     const parsedTimestamp =
@@ -339,6 +353,17 @@ function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<strin
         ? message.timestamp
         : Date.parse(message.timestamp ?? "");
     const timestamp = Number.isFinite(parsedTimestamp) ? parsedTimestamp : Date.now();
+
+    if (message.role === "custom" && message.customType === "nova_studio.attention") {
+      hydrated.push({
+        id: stableId(message.entryId, timestamp),
+        entryId: message.entryId,
+        role: "notice",
+        ...attentionMessage(messageText(message)),
+        timestamp,
+      });
+      continue;
+    }
 
     if (message.role === "custom" && message.customType === "agent_collaboration_context") {
       const details = message.details && typeof message.details === "object"
@@ -420,20 +445,21 @@ function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<strin
     }
 
     if (message.role === "assistant") {
+      const response = { model: message.model, usage: message.usage };
       const failure = assistantFailure(message);
       if (failure) {
         hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "notice", content: failure, timestamp });
       }
       if (!Array.isArray(message.content)) {
         const content = messageText(message);
-        if (content) hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content, timestamp });
+        if (content) hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content, timestamp });
         continue;
       }
 
       let text = "";
       const flushText = () => {
         if (!text) return;
-        hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content: text, timestamp });
+        hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content: text, timestamp });
         text = "";
       };
       for (const block of message.content) {
@@ -441,7 +467,7 @@ function hydrateMessages(messages: PersistedRpcMessage[], feedback: Record<strin
           text += block.text;
         } else if (block.type === "thinking" && typeof block.thinking === "string") {
           flushText();
-          hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "thinking", content: block.thinking, timestamp });
+          hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "thinking", content: block.thinking, timestamp });
         } else if (
           block.type === "toolCall" &&
           typeof block.id === "string" &&
@@ -521,7 +547,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
         : [...s.agents, agent];
       return {
         agents: sortAgentsByCreatedAt(nextAgents),
-        activeAgentId: s.activeAgentId ?? agent.id,
+        activeAgentId: agent.id === PERSONAL_AGENT_ID ? PERSONAL_AGENT_ID : s.activeAgentId,
       };
     }),
 
@@ -534,12 +560,12 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           ? mergeAgentInfo(current, info)
           : agentStateFromInfo(info);
       }));
+      const personal = currentById.get(PERSONAL_AGENT_ID);
+      if (personal && !agents.some((agent) => agent.id === PERSONAL_AGENT_ID)) agents.unshift(personal);
       return {
         agents,
         activeAgentId:
-          s.activeAgentId && agents.some((agent) => agent.id === s.activeAgentId)
-            ? s.activeAgentId
-            : null,
+          agents.some((agent) => agent.id === PERSONAL_AGENT_ID) ? PERSONAL_AGENT_ID : null,
       };
     }),
 
@@ -633,7 +659,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
                 )
               : [...s.agents, nextAgent],
           ),
-          activeAgentId: s.activeAgentId ?? agentId,
+          activeAgentId: agentId === PERSONAL_AGENT_ID ? PERSONAL_AGENT_ID : s.activeAgentId,
         };
       });
       return;
@@ -813,8 +839,12 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           // A newly spawned agent asks for history before its first prompt.
           // That empty response can arrive after the optimistic user message,
           // so never replace messages already rendered.
-          if (messages.length === 0 && agent.messages.length > 0) return agent;
+          if (messages.length === 0 && agent.messages.length > 0 && !agentId.startsWith("agent-bot-")) return agent;
           const hydrated = hydrateMessages(messages, feedback);
+          const before = typeof event.data?.before === "string" ? event.data.before : undefined;
+          const overlap = agent.historyExpanded && before && hydrated.length
+            ? agent.messages.findIndex((item) => item.id === hydrated[0].id) : -1;
+          if (overlap > 0) hydrated.unshift(...agent.messages.slice(0, overlap));
           const persistedResultKeys = new Set(
             hydrated
               .filter((message) => message.role === "agent_result" || message.role === "agent_batch")
@@ -822,6 +852,7 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
           );
           const liveResultsMissingFromSnapshot = agent.messages.filter(
             (message) => (message.role === "agent_result" || message.role === "agent_batch")
+              && (!before || !message.id.startsWith("h-"))
               && !persistedResultKeys.has(`${message.authorLabel ?? ""}\u001f${message.content}`),
           );
           const reconciled = liveResultsMissingFromSnapshot.length > 0
@@ -832,6 +863,8 @@ export const useAgentStore = create<AgentStoreState>()((set, get) => ({
             : agent.lastActivityAt;
           return {
             ...agent,
+            historyBefore: overlap >= 0 ? agent.historyBefore : before,
+            historyExpanded: overlap >= 0,
             messages: reconciled,
             messageCount: Math.max(agent.messageCount, reconciled.length),
             lastActivityAt: laterIso(lastMessageAt, agent.lastActivityAt),
@@ -1030,6 +1063,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
             messages: [...agent.messages, {
               id: nextId(),
               role: "thinking",
+              responseId: agent.currentResponseId,
               content: agent.streamingThinking,
               timestamp: Date.now(),
             }],
@@ -1043,6 +1077,9 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
     case "message_lifecycle": {
       if (event.phase === "start") {
         if (event.message?.role === "custom") return agent;
+        if (event.message?.role === "assistant") {
+          return { ...agent, currentResponseId: nextId(), status: "streaming" };
+        }
         return { ...agent, status: "streaming" as const };
       }
       if (event.phase === "end") {
@@ -1124,6 +1161,16 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
             messageCount: Math.max(agent.messageCount, agent.messages.length + 1),
           };
         }
+        const responseId = agent.currentResponseId;
+        const response = lifecycleMessage as PersistedRpcMessage | undefined;
+        const metadata = { model: response?.model, usage: response?.usage, entryId: response?.entryId, responseId };
+        if (responseId && response?.role === "assistant") {
+          agent = {
+            ...agent,
+            currentResponseId: undefined,
+            messages: agent.messages.map(m => m.responseId === responseId ? { ...m, ...metadata } : m),
+          };
+        }
         const text = extractAssistantText(event.message);
 
         // Check for provider error (e.g. 400 from model API)
@@ -1139,7 +1186,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
           // If the last message already has identical content, skip adding.
           const lastMsg = agent.messages[agent.messages.length - 1];
           const isDuplicate =
-            lastMsg?.role === "assistant" && lastMsg.content === displayText;
+            lastMsg?.role === "assistant" && lastMsg.content === displayText && !responseId;
           if (isDuplicate) {
             return { ...agent, streamingText: "" };
           }
@@ -1150,6 +1197,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
               {
                 id: nextId(),
                 role: "assistant",
+                ...metadata,
                 content: displayText,
                 timestamp: Date.now(),
               },

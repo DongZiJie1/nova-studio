@@ -175,8 +175,7 @@ export function ModelSettings({ onSaved, models }: ModelSettingsProps) {
     return ids;
   }, [configMap, models]);
 
-  // The model rows shown here are the very same records the chat picker
-  // renders — both read the directory published from models.json.
+  // Both model management and conversation settings use the models.json catalog.
   const modelsByProvider = useMemo(() => {
     const grouped = new Map<string, AvailableModel[]>();
     for (const model of models) {

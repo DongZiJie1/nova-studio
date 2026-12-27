@@ -67,6 +67,19 @@
   border-radius: 10px;
   color: var(--color-text-muted);
 }
+.agent-list-search {
+  min-height: 36px;
+  padding: 0 10px;
+  border-color: var(--color-border-glass);
+  background: var(--surface-control);
+}
+.agent-list-search svg {
+  flex-shrink: 0;
+}
+.agent-list-search:focus-within {
+  border-color: var(--color-accent-start);
+  color: var(--color-accent-start);
+}
 .agent-list-search input,
 .agent-skill-search input {
   width: 100%;
@@ -436,7 +449,7 @@
   color: var(--color-text-muted);
   opacity: 0.7;
 }
-.agent-teams-page input:focus-visible,
+.agent-teams-page input:focus-visible:not(.agent-list-search input),
 .agent-teams-page textarea:focus-visible,
 .agent-teams-page select:focus-visible {
   border-color: var(--color-accent-start);

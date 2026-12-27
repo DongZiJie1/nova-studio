@@ -21,6 +21,37 @@ import type {
 
 // ─── Tauri Commands (frontend → Rust) ───
 
+export const PERSONAL_AGENT_ID = "agent-nova-personal";
+
+export function ensurePersonalAgent(cwd?: string, model?: string, provider?: string): Promise<AgentInfo | null> {
+  return invoke("ensure_personal_agent", { cwd, model, provider });
+}
+
+export interface HeartbeatSettings {
+  enabled: boolean;
+  repository: string;
+}
+
+export function getHeartbeat(): Promise<HeartbeatSettings> {
+  return invoke("heartbeat_settings");
+}
+
+export function saveHeartbeat(settings: HeartbeatSettings): Promise<void> {
+  return invoke("save_heartbeat", { settings });
+}
+
+export function getPersonalReflection(): Promise<boolean> {
+  return invoke("personal_reflection_enabled");
+}
+
+export function setPersonalReflection(enabled: boolean): Promise<void> {
+  return invoke("set_personal_reflection", { enabled });
+}
+
+export function setPersonalWorkspace(cwd: string): Promise<AgentInfo> {
+  return invoke("set_personal_workspace", { cwd });
+}
+
 export async function spawnAgent(
   cwd: string,
   model?: string,
@@ -198,6 +229,10 @@ export async function cancelTask(taskId: string, reason?: string): Promise<Agent
 
 export async function startNewSession(agentId: string): Promise<void> {
   return invoke("new_session", { agentId });
+}
+
+export function personalHistoryPage(before: string, agentId?: string) {
+  return invoke<{ messages: import("./rpc-types").PersistedRpcMessage[]; feedback: Record<string, "up" | "down">; before?: string }>("personal_history_page", { before, agentId });
 }
 
 export async function requestMessages(agentId: string): Promise<void> {

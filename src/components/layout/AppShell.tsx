@@ -1,22 +1,29 @@
+import { TrajectoryUsage } from "./TrajectoryUsage";
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import "./glacier-glass.css";
+import { HeartbeatControls } from "../schedules/HeartbeatControls";
+import { PixelWaveEffect } from "./PixelWaveEffect";
 import { GlassWalkersBackground } from "./GlassWalkersBackground";
 import { Background } from "./Background";
 import { resizeComposerTextarea } from "./composer-resize";
-import { useAgentStore, agentStateFromInfo, type AgentState, type AvailableModel } from "../../stores/agent-store";
+import { hydrateMessages, useAgentStore, agentStateFromInfo, type AgentState, type AvailableModel } from "../../stores/agent-store";
 import { useNotificationStore } from "../../stores/notification-store";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useUiStore } from "../../stores/ui-store";
 import {
-  abortAgent,
-  cancelAgent,
-  retryAgent,
-  steerAgent,
   activateAgent,
+  abortAgent,
+  cancelTask,
+  retryTask,
   listAgents,
   listProjectFiles,
   spawnAgent,
+  ensurePersonalAgent,
+  setPersonalWorkspace,
+  getPersonalReflection,
+  setPersonalReflection,
+  PERSONAL_AGENT_ID,
   sendPrompt,
   setModel,
   setToolPermissionMode,
@@ -24,14 +31,11 @@ import {
   requestSessionStats,
   requestExecutionTraces,
   requestContextSnapshot,
-  askTemporary,
-  onTemporaryAnswerChunk,
   getModelCatalog,
-  startNewSession,
   compactSession,
   setSessionName,
   setMessageFeedback,
-  forkSession,
+  personalHistoryPage,
   requestMessages,
   revertFileChange,
   checkWorktreeAvailable,
@@ -44,7 +48,6 @@ import {
   onScheduledTaskRunUpdated,
 } from "../../lib/tauri-bridge";
 import { common, createLowlight } from "lowlight";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { DesktopPetSettings } from "../pet/DesktopPetSettings";
@@ -54,6 +57,20 @@ import { readFile, readTextFile } from "@tauri-apps/plugin-fs";
 import type { ImageContent } from "../../lib/rpc-types";
 import type { ExecutionTrace } from "../../lib/rpc-types";
 import type { ToolPermissionMode, WorktreeStatus } from "../../lib/rpc-types";
+
+const TASK_STATUS_LABELS = {
+  queued: "排队中",
+  running: "执行中",
+  completed: "已完成",
+  error: "失败",
+  stopped: "已取消",
+  orphaned: "已中断",
+} as const;
+
+function taskRequestText(prompt: string): string {
+  const separator = prompt.indexOf("\n\n");
+  return prompt.startsWith("Role: ") && separator >= 0 ? prompt.slice(separator + 2) : prompt;
+}
 
 const TOOL_PERMISSION_MODES: Array<{ value: ToolPermissionMode; label: string; description: string }> = [
   { value: "ask", label: "每次询问", description: "危险操作前弹窗确认" },
@@ -66,7 +83,7 @@ const AGENT_TRAJECTORY_TOOL_NAMES = new Set(["hub_delegate_task"]);
 function isAgentTrajectoryTool(name: string): boolean {
   return AGENT_TRAJECTORY_TOOL_NAMES.has(name);
 }
-import { ChatMessage, type TurnFileChange } from "../chat/ChatMessage";
+import { ChatMessage, MessageTime, type TurnFileChange } from "../chat/ChatMessage";
 import { NotificationToasts } from "./NotificationToasts";
 import { ActivityHeatmap } from "../settings/ActivityHeatmap";
 import { ModelSettings } from "../settings/ModelSettings";
@@ -75,13 +92,16 @@ import { ProfileSettings } from "../settings/ProfileSettings";
 import { SearchSettings } from "../settings/SearchSettings";
 import { useTodoWarningCount } from "../todos/useTodoWarningCount";
 import { useScheduleCount } from "../schedules/useScheduleCount";
+import { FlaskConical } from "lucide-react";
+import { ExperimentsPage } from "../ExperimentsPage";
+import { initializeExperiments } from "../../lib/experiments";
 import { TodoPage } from "../todos/TodoPage";
 import { AgentTeamsPage } from "../agents/AgentTeamsPage";
 import { SchedulePage } from "../schedules/SchedulePage";
 import { useScheduleStore } from "../../stores/schedule-store";
 import { StreamingText } from "../chat/StreamingText";
-import { AnalysisGroup } from "../chat/AnalysisGroup.tsx";
 import { Markdown } from "../chat/Markdown";
+import { WorkerSessionDialog, type WorkerSessionView } from "../agents/WorkerSessionDialog";
 import { SlashCommandMenu } from "../chat/SlashCommandMenu";
 import { FileMentionMenu } from "../chat/FileMentionMenu";
 import { getOrAssignAgentAvatar } from "../../lib/agent-avatars";
@@ -93,22 +113,16 @@ import {
 } from "../../lib/slash-commands";
 import { findFileMention, insertFileMention } from "../../lib/file-mentions";
 import { parseRetrievedFacts } from "../../lib/memory-retrieval";
-import { providerLogo } from "../../lib/provider-logos";
 import {
   Paperclip,
   ArrowUp,
   ArrowDown,
   Square,
   FolderOpen,
-  Folder,
-  Pencil,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Plus,
   X,
-  ExternalLink,
-  EyeOff,
   FileText,
   FileCode,
   FileJson,
@@ -118,40 +132,23 @@ import {
   Moon,
   Sun,
   Settings,
-  Palette,
-  ChartNoAxesColumnIncreasing,
-  ArrowLeft,
   MessageCircle,
   Route,
-  PanelLeftClose,
-  PanelLeftOpen,
   LoaderCircle,
   RotateCcw,
   Bot,
-  UserRound,
-  Globe,
   Brain,
   GitBranch,
   GitMerge,
   Trash2,
   ListTodo,
+  MessageSquare,
   CalendarClock,
 } from "lucide-react";
 
 const PROJECT_NAMES_KEY = "nova-studio.project-names";
-const AGENT_NAMES_KEY = "nova-studio.agent-names";
-
-function GithubMark({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2.23c-3.22.7-3.9-1.37-3.9-1.37-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.74-1.55-2.57-.29-5.27-1.29-5.27-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.41-2.71 5.39-5.29 5.68.42.36.79 1.06.79 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z" />
-    </svg>
-  );
-}
-const HIDDEN_AGENTS_KEY = "nova-studio.hidden-agents";
 const CONVERSATION_MINIMAP_PAIR_THRESHOLD = 6;
-/** Sessions shown per project before the list collapses behind 展开显示. */
-const SIDEBAR_SESSION_PREVIEW = 6;
+const AGENT_NAMES_KEY = "nova-studio.agent-names";
 
 function isTemporaryRuntimeProject(cwd: string): boolean {
   const directoryName = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
@@ -174,7 +171,7 @@ interface PendingAttachment {
   previewUrl?: string;  // blob URL for image thumbnails
 }
 
-/** Shared default dock width for all workbench panels (file review / temporary / agents / worktree). */
+/** Shared default dock width for all workbench panels (file review / workers / worktree). */
 const DEFAULT_WORKBENCH_WIDTH_RATIO = 0.45;
 const WORKBENCH_WIDTH_STORAGE_KEY = "nova-workbench-width";
 
@@ -470,15 +467,11 @@ type TrajectoryDetailView = "execution" | "json";
 
 interface ChatHistoryProps {
   messages: AgentState["messages"];
-  liveTools: AgentState["activeToolCalls"];
-  liveThinking: string;
-  analyzing: boolean;
   agentSenderLabels: Record<string, string>;
   avatarId: AgentState["avatarId"];
   actionableAssistantMessageIds: Set<string>;
   turnFileChangesByAssistantId: Map<string, TurnFileChange[]>;
   onFeedback: (message: AgentState["messages"][number], rating: "up" | "down" | null) => void;
-  onFork: (message: AgentState["messages"][number]) => void;
   onOpenAgent: (agentId: string, view: "chat" | "trajectory") => void;
   onRevertFileChange: (assistantMessageId: string, change: TurnFileChange) => Promise<void>;
   onReviewFileChange: (assistantMessageId: string, path: string) => void;
@@ -486,69 +479,37 @@ interface ChatHistoryProps {
 
 const ChatHistory = memo(function ChatHistory({
   messages,
-  liveTools,
-  liveThinking,
-  analyzing,
   agentSenderLabels,
   avatarId,
   actionableAssistantMessageIds,
   turnFileChangesByAssistantId,
   onFeedback,
-  onFork,
   onOpenAgent,
   onRevertFileChange,
   onReviewFileChange,
 }: ChatHistoryProps) {
-  const groups: Array<{ id: string; activities: AgentState["messages"]; turnStartedAt?: number; message?: AgentState["messages"][number] }> = [];
-  let pending: AgentState["messages"] = [];
-  let analysisId = "initial-analysis";
-  let turnStartedAt: number | undefined;
-  for (const message of messages) {
-    // Retrieved memories are context produced before the reply, so they belong in
-    // the same collapsible analysis block as thinking and tool activity.
-    if (message.role === "thinking" || message.role === "tool" || message.role === "memory") {
-      pending.push(message);
-    } else {
-      if (pending.length) {
-        groups.push({ id: analysisId, activities: pending, turnStartedAt });
-        pending = [];
-      }
-      groups.push({ id: message.id, activities: [], message });
-      analysisId = `${message.id}-analysis`;
-      if (message.role === "user") turnStartedAt = message.timestamp;
-    }
-  }
-  if (pending.length || liveTools.size || liveThinking || analyzing) {
-    groups.push({ id: analysisId, activities: pending, turnStartedAt });
-  }
-  return groups.map(({ id, activities, message, turnStartedAt }, index) => message ? (
+  return messages.filter((message) => message.role !== "agent_result" && message.role !== "agent_batch").map((message, index, history) => (
     <div
       key={message.id}
       id={message.role === "user" ? `conversation-turn-${message.id}` : undefined}
       style={{ scrollMarginTop: 24 }}
     >
+      {(index === 0 || message.timestamp - history[index - 1].timestamp >= 15 * 60_000) &&
+        (message.role !== "notice" || message.proactive) && (
+          <div className="conversation-time"><MessageTime timestamp={message.timestamp} /></div>
+        )}
       <ChatMessage
         message={message}
         userLabel={message.sourceAgentId ? (agentSenderLabels[message.sourceAgentId] ?? "Main Agent") : "User"}
         avatarId={avatarId}
         showActions={actionableAssistantMessageIds.has(message.id)}
         onFeedback={onFeedback}
-        onFork={onFork}
         onOpenAgent={onOpenAgent}
         onRevertFileChange={onRevertFileChange}
         onReviewFileChange={onReviewFileChange}
         fileChanges={turnFileChangesByAssistantId.get(message.id)}
       />
     </div>
-  ) : (
-    <AnalysisGroup
-      key={id}
-      activities={activities}
-      turnStartedAt={turnStartedAt}
-      tools={index === groups.length - 1 ? Array.from(liveTools.values()) : []}
-      thinking={index === groups.length - 1 ? liveThinking : ""}
-      running={index === groups.length - 1 && analyzing}
-    />
   ));
 });
 
@@ -583,7 +544,7 @@ function formatTrajectoryStatus(value: ExecutionTrace["status"] | undefined): st
   return "已记录";
 }
 
-function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: SelectedTrajectoryEntry; modelName: string; traces: ExecutionTrace[] }) {
+function TrajectoryExecutionDetails({ entry, traces }: { entry: SelectedTrajectoryEntry; traces: ExecutionTrace[] }) {
   const data = entry.data && typeof entry.data === "object" ? entry.data as Record<string, unknown> : {};
   const role = typeof data.role === "string" ? data.role : typeof data.type === "string" ? data.type : entry.label.toLowerCase();
   const timestamp = data.timestamp;
@@ -600,7 +561,7 @@ function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: Selec
   const modelTrace = matchingTraces.find((trace) => trace.category === "model");
   const thinkingTrace = [...traces].reverse().find((trace) =>
     trace.category === "thinking" &&
-    (trace.parentTraceId === modelTrace?.traceId || (role === "streaming_thinking" && trace.status === "running")),
+    ((modelTrace && trace.parentTraceId === modelTrace.traceId) || (role === "streaming_thinking" && trace.status === "running")),
   );
   const primaryTrace = role === "thinking" || role === "streaming_thinking" ? thinkingTrace : modelTrace;
   const typeLabel = role === "tool" || role === "active_tool_call"
@@ -644,16 +605,12 @@ function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: Selec
         {isContextEntry && typeof data.name === "string" && <div><dt>资源名称</dt><dd>{data.name}</dd></div>}
         {isContextEntry && typeof data.path === "string" && <div><dt>来源路径</dt><dd>{data.path}</dd></div>}
         <div><dt>记录时间</dt><dd>{formatTrajectoryTime(timestamp)}</dd></div>
-        {(role === "assistant" || role === "streaming_assistant" || role === "thinking" || role === "streaming_thinking") && (
-          <div><dt>调用模型</dt><dd>{modelTrace?.model ?? modelName}</dd></div>
-        )}
         <div><dt>事件状态</dt><dd>{primaryTrace ? formatTrajectoryStatus(primaryTrace.status) : role.startsWith("streaming_") ? "执行中" : "已记录"}</dd></div>
         {primaryTrace && <div><dt>开始时间</dt><dd>{formatTrajectoryTime(primaryTrace.startedAt)}</dd></div>}
         {primaryTrace && <div><dt>结束时间</dt><dd>{formatTrajectoryTime(primaryTrace.endedAt)}</dd></div>}
         {primaryTrace && <div><dt>执行耗时</dt><dd>{formatTrajectoryDuration(primaryTrace.durationMs)}</dd></div>}
         {thinkingTrace && modelTrace && <div><dt>模型总耗时</dt><dd>{formatTrajectoryDuration(modelTrace.durationMs)}</dd></div>}
         {modelTrace?.stopReason && <div><dt>停止原因</dt><dd>{modelTrace.stopReason}</dd></div>}
-        {modelTrace?.usage && <div><dt>Token 用量</dt><dd>输入 {formatTokens(modelTrace.usage.input)} · 输出 {formatTokens(modelTrace.usage.output)} · 缓存读取 {formatTokens(modelTrace.usage.cacheRead)}</dd></div>}
       </dl>
       {toolCalls.length > 0 && (
         <section className="trajectory-execution-calls">
@@ -863,15 +820,6 @@ function parseContextTodos(content: string): Array<{ id: string; title: string; 
   }
 }
 
-/** Compact token count formatting, matching the TUI footer (e.g. 7.8k, 313k, 1.2M). */
-function formatTokens(count: number): string {
-  if (count < 1000) return count.toString();
-  if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
-  if (count < 1000000) return `${Math.round(count / 1000)}k`;
-  if (count < 10000000) return `${(count / 1000000).toFixed(1)}M`;
-  return `${Math.round(count / 1000000)}M`;
-}
-
 async function loadBackgroundImage(path: string): Promise<string> {
   const bytes = await readFile(path);
   const sourceUrl = URL.createObjectURL(new Blob([bytes]));
@@ -897,138 +845,6 @@ async function loadBackgroundImage(path: string): Promise<string> {
   } finally {
     URL.revokeObjectURL(sourceUrl);
   }
-}
-
-/** Animate a number toward its target value (rolling/ticking counter effect). */
-function useRollingNumber(target: number, duration = 400): number {
-  const [display, setDisplay] = useState(target);
-  const displayRef = useRef(target);
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const from = displayRef.current;
-    const to = target;
-    if (from === to) return;
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    const start = performance.now();
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3); // easeOutCubic
-      const current = from + (to - from) * eased;
-      displayRef.current = current;
-      setDisplay(current);
-      if (t < 1) {
-        rafRef.current = requestAnimationFrame(tick);
-      } else {
-        rafRef.current = null;
-      }
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, [target, duration]);
-
-  return display;
-}
-
-/** Session usage and context stats displayed above the composer. */
-function SessionStats({ agent }: { agent: AgentState }) {
-  const su = agent.sessionUsage;
-  const cu = agent.contextUsage;
-  const live = agent.liveUsage;
-
-  // Completed session totals + the in-flight turn's live usage.
-  // For providers that only report usage at the end of the stream, estimate the
-  // output tokens from the streamed text so the counter rolls live as tokens appear.
-  const estimatedLiveOutput = Math.round(agent.streamingText.length / 4);
-  const liveOutput = Math.max(live?.output ?? 0, estimatedLiveOutput);
-  const totalInput = (su?.input ?? 0) + (live?.input ?? 0);
-  const totalCacheRead = (su?.cacheRead ?? 0) + (live?.cacheRead ?? 0);
-  const totalCacheWrite = (su?.cacheWrite ?? 0) + (live?.cacheWrite ?? 0);
-  // ↓ shows output since last user input, not cumulative session output
-  const outputSinceLastUserInput = agent.outputSinceLastUserInput + liveOutput;
-  const usedContextTokens = (cu?.tokens ?? 0) + (live?.input ?? 0) + liveOutput;
-  const contextWindow = cu?.contextWindow ?? 0;
-  const contextPercent = contextWindow > 0 ? (usedContextTokens / contextWindow) * 100 : null;
-
-  // Rolling token counters for ↑↓
-  const rollingInput = useRollingNumber(totalInput);
-  const rollingOutput = useRollingNumber(outputSinceLastUserInput);
-
-  // Cache hit rate (no "CH" prefix) — shown inline and in the hover breakdown
-  const latestPromptTokens = totalInput + totalCacheRead + totalCacheWrite;
-  const cacheHitRate = latestPromptTokens > 0 ? (totalCacheRead / latestPromptTokens) * 100 : undefined;
-  const hasCache = totalCacheRead > 0 || totalCacheWrite > 0;
-
-  if (!cu && !hasCache && totalInput <= 0 && outputSinceLastUserInput <= 0) return null;
-
-  const itemStyle: CSSProperties = {
-    flex: "1 1 0",
-    minWidth: 0,
-    textAlign: "center",
-  };
-  const valueStyle: CSSProperties = {
-    display: "inline-block",
-    minWidth: "5.5ch",
-    marginLeft: 5,
-    textAlign: "left",
-    fontVariantNumeric: "tabular-nums",
-    fontFeatureSettings: '"tnum"',
-    color: "var(--color-text-secondary)",
-    fontWeight: 600,
-  };
-
-  return (
-    <div
-      className="session-stats"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        minWidth: 0,
-        width: "100%",
-        padding: "0 12px 8px",
-        color: "var(--color-text-muted)",
-        fontSize: 11,
-        cursor: "default",
-        userSelect: "none",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {cu && (
-        <>
-          <span
-            className="session-stat-item"
-            tabIndex={0}
-            data-tooltip="当前发送给模型的上下文占用，包含系统提示、历史对话、工具结果和当前内容；接近上限时需要压缩上下文。"
-            style={itemStyle}
-          >上下文<span style={{ ...valueStyle, minWidth: "19ch" }}>{formatTokens(usedContextTokens)} / {formatTokens(contextWindow)}{contextPercent != null ? ` (${contextPercent.toFixed(1)}%)` : ""}</span></span>
-          <span aria-hidden="true" style={{ opacity: 0.35 }}>|</span>
-        </>
-      )}
-      <span
-        className="session-stat-item session-stat-cache"
-        tabIndex={0}
-        data-tooltip="Session 输入中通过模型缓存读取的比例。命中率越高，重复上下文的处理成本通常越低。"
-        style={itemStyle}
-      >缓存命中率<span style={{ ...valueStyle, color: cacheHitRate != null && cacheHitRate > 90 ? "#34d399" : cacheHitRate != null && cacheHitRate > 70 ? "#f59e0b" : "#818cf8" }}>{cacheHitRate != null ? `${cacheHitRate.toFixed(1)}%` : "—"}</span></span>
-      <span aria-hidden="true" style={{ opacity: 0.35 }}>|</span>
-      <span
-        className="session-stat-item session-stat-input"
-        tabIndex={0}
-        data-tooltip="整个 Session 内模型调用产生的累计未缓存输入，可能包含系统提示和未命中缓存的历史内容，不等于当前用户消息长度。"
-        style={itemStyle}
-      >输入 Token<span style={valueStyle}>{formatTokens(Math.round(rollingInput))}</span></span>
-      <span aria-hidden="true" style={{ opacity: 0.35 }}>|</span>
-      <span
-        className="session-stat-item"
-        tabIndex={0}
-        data-tooltip="从最近一次用户发送消息开始，模型在当前轮生成的累计输出 Token。"
-        style={itemStyle}
-      >输出 Token<span style={valueStyle}>{formatTokens(Math.round(rollingOutput))}</span></span>
-    </div>
-  );
 }
 
 function isImageFile(file: File): boolean {
@@ -1205,15 +1021,6 @@ function loadStringRecord(key: string): Record<string, string> {
   }
 }
 
-function loadHiddenAgents(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(HIDDEN_AGENTS_KEY) ?? "[]"));
-  } catch {
-    return new Set();
-  }
-}
-
-/** File path an edit/write tool call targeted, accepting either argument spelling. */
 function toolEditedPath(args: unknown): string {
   if (!args || typeof args !== "object") return "";
   const record = args as Record<string, unknown>;
@@ -1223,244 +1030,12 @@ function toolEditedPath(args: unknown): string {
 }
 
 /** Folder glyph matching the project row's expanded/collapsed state. */
-function FolderIcon({ open }: { open: boolean }) {
-  const Icon = open ? FolderOpen : Folder;
-  return <Icon size={16} strokeWidth={1.75} />;
-}
-
 function agentDisplayName(agent: AgentState, agentNames: Record<string, string> = {}): string {
   if (agentNames[agent.id]) return agentNames[agent.id];
   if (agent.name) return agent.name;
   if (!agent.parentAgentId) return "Nova";
   return agent.model ?? "Agent";
 }
-
-function agentSubtitle(agent: AgentState): string {
-  if (!agent.parentAgentId) {
-    return "Main coordinator";
-  }
-  if (agent.status === "streaming") return "Working on delegated task";
-  if (agent.status === "starting") return "Starting delegated agent";
-  if (agent.status === "error") return "Delegated task needs attention";
-  return agent.cwd;
-}
-
-/**
- * Sidebar session time: today → HH:mm, yesterday → 昨天, earlier → N天前.
- */
-function formatLastChatTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const diffDays = Math.round((startOfToday.getTime() - startOfDate.getTime()) / 86_400_000);
-  if (diffDays <= 0) {
-    return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-  }
-  if (diffDays === 1) return "昨天";
-  return `${diffDays}天前`;
-}
-
-function formatLastChatTimeTitle(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-/**
- * The sidebar only marks sessions that are actually doing something. Idle and
- * stopped are the normal resting states — marking them would put a dot on every
- * historical session and turn the marker into decoration.
- */
-function agentStatusMark(agent: AgentState): "running" | "error" | null {
-  if (agent.status === "streaming" || agent.status === "starting") return "running";
-  if (agent.status === "error") return "error";
-  return null;
-}
-
-function activateSidebarInlineAction(event: ReactKeyboardEvent<HTMLElement>) {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  event.preventDefault();
-  event.stopPropagation();
-  event.currentTarget.click();
-}
-
-interface AgentTreeNodeProps {
-  agent: AgentState;
-  childrenByParent: Map<string, AgentState[]>;
-  agentsById: Map<string, AgentState>;
-  activeId: string | null;
-  onSelect: (id: string) => void;
-  agentNames: Record<string, string>;
-  onEdit: (agent: AgentState) => void;
-  onHide: (agent: AgentState) => void;
-  depth?: number;
-}
-
-const AgentTreeNode = memo(function AgentTreeNode({
-  agent,
-  childrenByParent,
-  agentsById,
-  activeId,
-  onSelect,
-  agentNames,
-  onEdit,
-  onHide,
-  depth = 0,
-}: AgentTreeNodeProps) {
-  const children = childrenByParent.get(agent.id) ?? [];
-  const [childrenExpanded, setChildrenExpanded] = useState(false);
-  const isActive = agent.id === activeId;
-  const isChild = depth > 0;
-
-  return (
-    <div className={`agent-tree-node ${depth > 0 ? "agent-tree-child" : ""} ${isActive ? "agent-tree-node-active" : ""}`}>
-      <button
-        onClick={() => onSelect(agent.id)}
-        aria-current={isActive ? "true" : undefined}
-        className={`agent-card ${isChild ? "agent-card-child" : ""} ${isActive ? "agent-card-active" : ""}`}
-      >
-        <span className="agent-text">
-          <span className="agent-name">{agentDisplayName(agent, agentNames)}</span>
-          {!isChild && (
-            <span className="agent-sub" title={agent.cwd}>
-              {agentSubtitle(agent)}
-            </span>
-          )}
-          {agent.worktree && (
-            <span
-              className={`agent-worktree-badge ${agent.worktree.state !== "active" ? "agent-worktree-badge-resolved" : ""}`}
-              title={`${agent.worktree.branch}\n${agent.worktree.path}`}
-            >
-              <GitBranch size={10} />
-              {agent.worktree.branch.replace(/^nova\//, "")}
-            </span>
-          )}
-        </span>
-        {agentStatusMark(agent) && (
-          <span
-            className="agent-status-dot"
-            data-status={agentStatusMark(agent)}
-            title={agentStatusMark(agent) === "running" ? "会话正在运行" : "会话执行出错"}
-            aria-hidden="true"
-          />
-        )}
-        <span
-          className="agent-last-time"
-          title={formatLastChatTimeTitle(agent.lastActivityAt)}
-        >
-          {formatLastChatTime(agent.lastActivityAt)}
-        </span>
-        <span className="agent-card-actions">
-          <span
-            role="button"
-            tabIndex={0}
-            className="agent-action"
-            title="重命名会话"
-            onKeyDown={activateSidebarInlineAction}
-            onClick={(event) => {
-              event.stopPropagation();
-              onEdit(agent);
-            }}
-          >
-            <Pencil size={12} />
-          </span>
-          {isChild && agent.status === "streaming" && (
-            <span
-              role="button"
-              tabIndex={0}
-              className="agent-action"
-              title="取消子任务"
-              onKeyDown={activateSidebarInlineAction}
-              onClick={(event) => {
-                event.stopPropagation();
-                void cancelAgent(agent.id, "cancelled from parent task");
-              }}
-            >
-              <Square size={12} />
-            </span>
-          )}
-          {isChild && (agent.status === "error" || agent.status === "stopped") && (
-            <span
-              role="button"
-              tabIndex={0}
-              className="agent-action"
-              title="重试子任务"
-              onKeyDown={activateSidebarInlineAction}
-              onClick={(event) => {
-                event.stopPropagation();
-                void retryAgent(agent.id);
-              }}
-            >
-              <RotateCcw size={12} />
-            </span>
-          )}
-          <span
-            role="button"
-            tabIndex={0}
-            className="agent-action"
-            title="隐藏会话"
-            onKeyDown={activateSidebarInlineAction}
-            onClick={(event) => {
-              event.stopPropagation();
-              onHide(agent);
-            }}
-          >
-            <EyeOff size={13} />
-          </span>
-        </span>
-        {children.length > 0 && (
-          <span
-            role="button"
-            tabIndex={0}
-            className="agent-expand"
-            title={childrenExpanded ? "收起子 Agent" : "展开子 Agent"}
-            onClick={(event) => {
-              event.stopPropagation();
-              setChildrenExpanded((expanded) => !expanded);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                event.stopPropagation();
-                setChildrenExpanded((expanded) => !expanded);
-              }
-            }}
-          >
-            {childrenExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </span>
-        )}
-      </button>
-
-      {childrenExpanded && children.length > 0 && (
-        <div className="agent-children">
-          {children.map((child) => (
-            <AgentTreeNode
-              key={child.id}
-              agent={child}
-              childrenByParent={childrenByParent}
-              agentsById={agentsById}
-              activeId={activeId}
-              onSelect={onSelect}
-              agentNames={agentNames}
-              onEdit={onEdit}
-              onHide={onHide}
-              depth={depth + 1}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});
 
 interface ReviewFileEntry {
   path: string;
@@ -1472,10 +1047,8 @@ interface ReviewFileEntry {
 }
 
 interface BatchTaskPanelProps {
-  sessionId: string;
-  onTemporaryAsk: (question: string, onDelta?: (text: string) => void) => Promise<string>;
   onCollapse: () => void;
-  mode: "review" | "temporary" | "agents";
+  mode: "review" | "agents";
   reviewFiles: ReviewFileEntry[];
   expandedReviewFiles: Set<string>;
   onToggleReviewFile: (path: string) => void;
@@ -1489,21 +1062,11 @@ interface BatchTaskPanelProps {
   revertAllBusy?: boolean;
 }
 
-interface TemporaryChatEntry {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: number;
-  streaming?: boolean;
-}
-
 /**
  * Conversation-side summary grouping the current agent's directly delegated
  * tasks by batch, with live status and controls for each child agent.
  */
 const BatchTaskPanel = memo(function BatchTaskPanel({
-  sessionId,
-  onTemporaryAsk,
   onCollapse,
   mode,
   reviewFiles,
@@ -1518,53 +1081,17 @@ const BatchTaskPanel = memo(function BatchTaskPanel({
 }: BatchTaskPanelProps) {
   const [turnIndexes, setTurnIndexes] = useState<Record<string, number>>({});
   const [confirmRevertAll, setConfirmRevertAll] = useState(false);
-  const [temporaryInput, setTemporaryInput] = useState("");
-  const [temporaryPending, setTemporaryPending] = useState(false);
-  const [temporaryError, setTemporaryError] = useState<string | null>(null);
-  const [temporaryEntries, setTemporaryEntries] = useState<TemporaryChatEntry[]>([]);
-
-  useEffect(() => {
-    // Remove data written by older builds; side questions are intentionally
-    // scoped to this renderer lifetime only.
-    localStorage.removeItem(`nova-temporary-chat:${sessionId}`);
-    setTemporaryEntries([]);
-    setTemporaryInput("");
-    setTemporaryError(null);
-  }, [sessionId]);
-
-  const submitTemporaryQuestion = async () => {
-    const question = temporaryInput.trim();
-    if (!question || temporaryPending) return;
-    const userEntry: TemporaryChatEntry = { id: crypto.randomUUID(), role: "user", content: question, createdAt: Date.now() };
-    const answerEntryId = crypto.randomUUID();
-    setTemporaryEntries([...temporaryEntries, userEntry, { id: answerEntryId, role: "assistant", content: "", createdAt: Date.now(), streaming: true }]);
-    setTemporaryInput("");
-    setTemporaryPending(true);
-    setTemporaryError(null);
-    try {
-      const answer = await onTemporaryAsk(question, (text) => {
-        setTemporaryEntries((current) => current.map((entry) => entry.id === answerEntryId ? { ...entry, content: text } : entry));
-      });
-      setTemporaryEntries((current) => current.map((entry) => entry.id === answerEntryId ? { ...entry, content: answer || entry.content, streaming: false } : entry));
-    } catch (askError) {
-      setTemporaryEntries((current) => current.filter((entry) => entry.id !== answerEntryId));
-      setTemporaryError(askError instanceof Error ? askError.message : String(askError));
-    } finally {
-      setTemporaryPending(false);
-    }
-  };
-
   return (
-    <section className="task-panel agent-workbench" aria-label={mode === "review" ? "文件审查" : mode === "agents" ? "子 Agent" : "临时提问"}>
+    <section className={`task-panel agent-workbench${mode === "agents" ? " worker-overview-panel" : ""}`} aria-label={mode === "review" ? "文件审查" : "后台执行"}>
       <button
         type="button"
         className="task-panel-header"
         onClick={onCollapse}
-        aria-label={mode === "review" ? "收起文件审查" : mode === "agents" ? "收起子 Agent" : "收起临时提问"}
+        aria-label={mode === "review" ? "收起文件审查" : "收起后台执行"}
       >
         <span className="task-panel-heading">
-          {mode === "review" ? <FileCode size={15} /> : mode === "agents" ? <Bot size={15} /> : <MessageCircle size={15} />}
-          {mode === "review" ? "文件审查" : mode === "agents" ? "子 Agent" : "临时提问"}
+          {mode === "review" ? <FileCode size={15} /> : <Bot size={15} />}
+          {mode === "review" ? "文件审查" : "后台执行"}
         </span>
         {mode === "review" && reviewFiles.length > 0 && <span className="task-panel-count">{reviewFiles.length}</span>}
         {mode === "agents" && childAgents.length > 0 && <span className="task-panel-count">{childAgents.length}</span>}
@@ -1670,10 +1197,9 @@ const BatchTaskPanel = memo(function BatchTaskPanel({
                 </section>
               ) : <p className="agent-workbench-empty">点击助手回复下方的文件即可审查 Diff</p>}
             </div>
-          ) : mode === "agents" ? (
+          ) : (
             <div className="agent-workbench-content agent-workbench-agent-overview">
               <section className="agent-workbench-section">
-                <h4>当前子 Agent</h4>
                 <div className="agent-workbench-agents">
                   {childAgents.length > 0 ? childAgents.map((agent) => {
                     const taskStatus = agent.lifecycle?.taskStatus;
@@ -1693,30 +1219,9 @@ const BatchTaskPanel = memo(function BatchTaskPanel({
                         </span>
                       </button>
                     );
-                  }) : <p className="agent-workbench-empty">当前会话暂无子 Agent</p>}
+                  }) : <p className="agent-workbench-empty">暂无后台执行记录</p>}
                 </div>
               </section>
-            </div>
-          ) : (
-            <div className="temporary-chat">
-              <div className="temporary-chat-note">复用当前主 Agent 上下文 · 不写入主会话</div>
-              <div className="temporary-chat-messages">
-                {temporaryEntries.length > 0 ? temporaryEntries.map((entry) => (
-                  <div key={entry.id} className={`temporary-chat-message temporary-chat-message-${entry.role}`}>
-                    <span>{entry.role === "user" ? "你" : "Nova"}</span>
-                    <div>{entry.role === "assistant" ? (entry.streaming
-                      ? <div className="temporary-chat-streaming-text">{entry.content}</div>
-                      : <Markdown content={entry.content} highlightCode={false} />)
-                      : entry.content}</div>
-                  </div>
-                )) : <p className="agent-workbench-empty">在这里提问，不会影响主 Agent 的上下文</p>}
-                {temporaryPending && !temporaryEntries.some((entry) => entry.streaming && entry.content) && <div className="temporary-chat-thinking"><LoaderCircle size={13} className="tool-spin" />正在旁路思考…</div>}
-                {temporaryError && <div className="temporary-chat-error">{temporaryError}</div>}
-              </div>
-              <div className="temporary-chat-composer">
-                <textarea value={temporaryInput} onChange={(event) => setTemporaryInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitTemporaryQuestion(); } }} placeholder="临时问一下…" rows={2} disabled={temporaryPending} />
-                <button type="button" onClick={() => void submitTemporaryQuestion()} disabled={!temporaryInput.trim() || temporaryPending} aria-label="发送临时提问"><ArrowUp size={14} /></button>
-              </div>
             </div>
           )}
       </div>
@@ -1951,64 +1456,20 @@ const WorktreeReviewPanel = memo(function WorktreeReviewPanel({
   );
 });
 
-/** Provider brand mark; falls back to a globe when no logo asset is bundled. */
-function ProviderLogoMark({ provider, size = 16 }: { provider?: string; size?: number }) {
-  const logo = provider ? providerLogo(provider) : undefined;
-  if (logo) {
-    return <img className="model-picker-logo" src={logo} alt="" style={{ width: size, height: size }} />;
-  }
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-      <path d="M2 12h20" />
-    </svg>
-  );
-}
-
-function useMenuPresence(open: boolean): { rendered: boolean; visible: boolean } {
-  const [mounted, setMounted] = useState(open);
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    if (open) {
-      setMounted(true);
-      const frame = window.requestAnimationFrame(() => setVisible(true));
-      return () => window.cancelAnimationFrame(frame);
-    }
-    setVisible(false);
-    if (!mounted) return;
-    const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160;
-    const timer = window.setTimeout(() => setMounted(false), delay);
-    return () => window.clearTimeout(timer);
-  }, [open, mounted]);
-  return { rendered: open || mounted, visible: open && visible };
-}
-
-function handleComposerMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-  if (options.length === 0) return;
-  event.preventDefault();
-  const current = options.indexOf(document.activeElement as HTMLButtonElement);
-  const next = event.key === "Home" ? 0
-    : event.key === "End" ? options.length - 1
-    : event.key === "ArrowDown" ? (current + 1) % options.length
-    : (current - 1 + options.length) % options.length;
-  options[next]?.focus();
-}
-
 export function AppShell() {
+  useEffect(() => { void initializeExperiments().catch(console.error); }, []);
   const agents = useAgentStore((s) => s.agents);
-  const activeId = useAgentStore((s) => s.activeAgentId);
+  const activeAgent = agents.find((agent) => agent.id === PERSONAL_AGENT_ID);
+  const activeId = activeAgent?.id;
   const addAgent = useAgentStore((s) => s.addAgent);
   const syncAgents = useAgentStore((s) => s.syncAgents);
   const addUserMessage = useAgentStore((s) => s.addUserMessage);
-  const setActiveAgent = useAgentStore((s) => s.setActiveAgent);
   const updateAgent = useAgentStore((s) => s.updateAgent);
   const availableModels = useAgentStore((s) => s.availableModels);
   const refreshAgentTasks = useAgentStore((s) => s.refreshAgentTasks);
+  const delegatedTasks = useAgentStore((s) => s.delegatedTasks);
+  const personalTasks = delegatedTasks.filter((task) => task.parentAgentId === PERSONAL_AGENT_ID);
 
-  const userAvatar = useSettingsStore((s) => s.userAvatar);
   const defaultCwd = useSettingsStore((s) => s.defaultCwd);
   const defaultModel = useSettingsStore((s) => s.defaultModel);
   const defaultProvider = useSettingsStore((s) => s.defaultProvider);
@@ -2018,6 +1479,7 @@ export function AppShell() {
   const setDefaultToolPermissionMode = useSettingsStore((s) => s.setDefaultToolPermissionMode);
   const worktreeEnabled = useSettingsStore((s) => s.worktreeEnabled);
   const theme = useUiStore((s) => s.theme);
+  const isPixelNight = theme === "pixel-night";
   const isGlacierGlass = theme === "glacier-glass";
   const isGlassWalkers = theme === "glass-walkers";
   const setTheme = useUiStore((s) => s.setTheme);
@@ -2037,7 +1499,7 @@ export function AppShell() {
   const [projectFilesLoading, setProjectFilesLoading] = useState(false);
   const [selectedProjectFileIndex, setSelectedProjectFileIndex] = useState(0);
   const [agentWorkbenchOpen, setAgentWorkbenchOpen] = useState(false);
-  const [agentWorkbenchMode, setAgentWorkbenchMode] = useState<"review" | "temporary" | "agents" | "worktree">("review");
+  const [agentWorkbenchMode, setAgentWorkbenchMode] = useState<"review" | "agents" | "worktree">("review");
   const [expandedReviewFiles, setExpandedReviewFiles] = useState<Set<string>>(() => new Set());
   const [workbenchPanelWidth, setWorkbenchPanelWidth] = useState(() => readWorkbenchPanelWidth());
   const [dockResizing, setDockResizing] = useState(false);
@@ -2063,6 +1525,7 @@ export function AppShell() {
   };
   const [selectedFileReferences, setSelectedFileReferences] = useState<string[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const sendInProgress = useRef(false);
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   // Pull the delegated task/batch snapshot once when the shell mounts.
@@ -2079,16 +1542,17 @@ export function AppShell() {
   const [revertedFileChanges, setRevertedFileChanges] = useState<Set<string>>(() => new Set());
   const [reviewRevertBusy, setReviewRevertBusy] = useState(false);
   const [agentsLoaded, setAgentsLoaded] = useState(false);
-  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [permissionPickerOpen, setPermissionPickerOpen] = useState(false);
-  const projectPickerPresence = useMenuPresence(projectPickerOpen);
-  const modelPickerPresence = useMenuPresence(modelPickerOpen);
-  const permissionPickerPresence = useMenuPresence(permissionPickerOpen);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [todosOpen, setTodosOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [reflectionEnabled, setReflectionEnabled] = useState<boolean | null>(null);
+  const [reflectionSaving, setReflectionSaving] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
+  const [experimentsOpen, setExperimentsOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [taskActionBusy, setTaskActionBusy] = useState(false);
+  const selectedTask = personalTasks.find((task) => task.taskId === selectedTaskId);
   const todoWarningCount = useTodoWarningCount();
   const todoWarningBadge = todoWarningCount > 0 ? (
     <span className="sidebar-todo-warning-badge" role="status" aria-label={`${todoWarningCount} 个逾期或临近截止待办`} title={`${todoWarningCount} 个未完成待办已逾期或将在 10 天内截止`}>
@@ -2101,35 +1565,23 @@ export function AppShell() {
       {scheduleCount > 99 ? "99+" : scheduleCount}
     </span>
   ) : null;
-  const [settingsSection, setSettingsSection] = useState<"appearance" | "models" | "search" | "memory" | "personalization" | "activity">("appearance");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const [settingsSection, setSettingsSection] = useState<"appearance" | "chat" | "models" | "search" | "memory" | "personalization" | "activity">("appearance");
+  const [chatSettingsSaving, setChatSettingsSaving] = useState(false);
+  const [taskDetailId, setTaskDetailId] = useState<string | null>(null);
+  const [workerSessionView, setWorkerSessionView] = useState<WorkerSessionView>("chat");
+  const workerActivation = useRef<{ agentId: string; ready: ReturnType<typeof activateAgent> } | null>(null);
+  const readingTask = agents.find((agent) => agent.id === taskDetailId);
+  const chatOpen = !settingsOpen && !todosOpen && !schedulesOpen && !teamsOpen && !profilesOpen && !experimentsOpen;
   const [conversationView, setConversationView] = useState<"chat" | "trajectory">("chat");
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [selectedTrajectoryEntry, setSelectedTrajectoryEntry] = useState<SelectedTrajectoryEntry | null>(null);
   const [trajectoryDetailView, setTrajectoryDetailView] = useState<TrajectoryDetailView>("execution");
-  const [pendingProjectCwd, setPendingProjectCwd] = useState<string | null>(null);
-  const [projectNames, setProjectNames] = useState<Record<string, string>>(loadProjectNames);
-  const [agentNames, setAgentNames] = useState<Record<string, string>>(
+  const setDefaultCwd = useSettingsStore((s) => s.setDefaultCwd);
+  const [projectNames] = useState<Record<string, string>>(loadProjectNames);
+  const [agentNames] = useState<Record<string, string>>(
     () => loadStringRecord(AGENT_NAMES_KEY),
   );
-  const [hiddenAgentIds, setHiddenAgentIds] = useState<Set<string>>(loadHiddenAgents);
-  const [editingProject, setEditingProject] = useState<{ cwd: string; name: string } | null>(null);
-  const [editingAgent, setEditingAgent] = useState<{ id: string; name: string } | null>(null);
-  const [hidingAgent, setHidingAgent] = useState<AgentState | null>(null);
-  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(
-    () => new Set(),
-  );
-  /** Projects whose session list has been expanded past the preview cap. */
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(
-    () => new Set(),
-  );
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const projectPickerRef = useRef<HTMLDivElement>(null);
-  const modelPickerRef = useRef<HTMLDivElement>(null);
-  const permissionPickerRef = useRef<HTMLDivElement>(null);
-  const projectTriggerRef = useRef<HTMLButtonElement>(null);
-  const modelTriggerRef = useRef<HTMLButtonElement>(null);
-  const permissionTriggerRef = useRef<HTMLButtonElement>(null);
   const composerShellRef = useRef<HTMLDivElement>(null);
   const conversationInputRef = useRef<HTMLDivElement>(null);
   const attachmentsRef = useRef<PendingAttachment[]>([]);
@@ -2174,15 +1626,15 @@ export function AppShell() {
   }, [autoResize, input, pendingAttachments]);
 
   useEffect(() => {
-    const shell = composerShellRef.current;
-    if (!shell) return;
-    let width = shell.clientWidth;
+    const field = textareaMeasureRef.current?.parentElement;
+    if (!field) return;
+    let width = field.clientWidth;
     const observer = new ResizeObserver(() => {
-      if (shell.clientWidth === width) return;
-      width = shell.clientWidth;
+      if (field.clientWidth === width) return;
+      width = field.clientWidth;
       autoResize();
     });
-    observer.observe(shell);
+    observer.observe(field);
     return () => observer.disconnect();
   }, [autoResize]);
 
@@ -2199,57 +1651,6 @@ export function AppShell() {
     return () => observer.disconnect();
   }, []);
 
-  const agentNavigationKey = agents.map((agent) => [
-    agent.id,
-    agent.parentAgentId ?? "",
-    agent.cwd,
-    agent.name ?? "",
-    agent.status,
-    agent.messageCount,
-    agent.lastActivityAt,
-  ].join("\u001f")).join("\u001e");
-  const { agentsById, visibleAgents, visibleAgentIds, childrenByParent, rootsByProject } = useMemo(() => {
-    const byId = new Map(agents.map((agent) => [agent.id, agent]));
-    const isAgentHidden = (agent: AgentState): boolean => {
-      if (hiddenAgentIds.has(agent.id)) return true;
-      let parentId = agent.parentAgentId;
-      while (parentId) {
-        if (hiddenAgentIds.has(parentId)) return true;
-        parentId = byId.get(parentId)?.parentAgentId ?? null;
-      }
-      return false;
-    };
-    const visible = agents.filter(
-      (agent) => !isAgentHidden(agent) && !isTemporaryRuntimeProject(agent.cwd),
-    );
-    const visibleById = new Map(visible.map((agent) => [agent.id, agent]));
-    const children = new Map<string, AgentState[]>();
-    const roots = new Map<string, AgentState[]>();
-    for (const agent of visible) {
-      if (agent.parentAgentId && visibleById.has(agent.parentAgentId)) {
-        const siblings = children.get(agent.parentAgentId) ?? [];
-        siblings.push(agent);
-        children.set(agent.parentAgentId, siblings);
-      } else {
-        // A worktree agent runs in its own checkout but belongs to the project it
-        // branched from, so it is grouped by projectCwd rather than cwd.
-        const projectKey = agent.projectCwd ?? agent.cwd;
-        const projectAgents = roots.get(projectKey) ?? [];
-        projectAgents.push(agent);
-        roots.set(projectKey, projectAgents);
-      }
-    }
-    return {
-      agentsById: byId,
-      visibleAgents: visible,
-      visibleAgentIds: new Set(visible.map((agent) => agent.id)),
-      childrenByParent: children,
-      rootsByProject: roots,
-    };
-  }, [agentNavigationKey, hiddenAgentIds]);
-  const activeAgent = activeId && visibleAgentIds.has(activeId)
-    ? agents.find((agent) => agent.id === activeId)
-    : undefined;
   const currentSubAgents = useMemo(() => {
     if (!activeAgent) return [];
     const descendants = new Set<string>();
@@ -2271,31 +1672,6 @@ export function AppShell() {
     [currentSubAgents],
   );
   const showAgentWorkbench = Boolean(activeAgent);
-  const temporaryStreamHandlers = useRef<Map<string, (text: string) => void>>(new Map());
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    void onTemporaryAnswerChunk((chunk) => {
-      temporaryStreamHandlers.current.get(chunk.requestId)?.(chunk.text);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-  const handleTemporaryAsk = useCallback(async (question: string, onDelta?: (text: string) => void) => {
-    if (!activeAgent) throw new Error("当前没有可复用上下文的主 Agent");
-    const requestId = crypto.randomUUID();
-    if (onDelta) temporaryStreamHandlers.current.set(requestId, onDelta);
-    try {
-      return await askTemporary(activeAgent.id, question, requestId);
-    } finally {
-      temporaryStreamHandlers.current.delete(requestId);
-    }
-  }, [activeAgent]);
   // Source of truth for the model shown in the picker. Prefer the agent's
   // modelMeta (from get_state, reflects the actual session model) over the
   // possibly-stale `model` field that list_agents reports from spawn time.
@@ -2313,33 +1689,31 @@ export function AppShell() {
     return match?.name ?? activeModelId ?? "Model";
   }, [availableModels, activeModelId, activeModelProvider]);
   const hasMessages =
+    Boolean(activeAgent?.historyBefore) ||
     (activeAgent?.messages.length ?? 0) > 0 ||
     (activeAgent?.messageCount ?? 0) > 0;
-  // Home is a new conversation inside a concrete project, never a
-  // project-less scratchpad. Prefer an explicitly selected/default project,
-  // then the most recently used project, and finally the user's home folder.
-  const validPendingProjectCwd =
-    pendingProjectCwd && !isTemporaryRuntimeProject(pendingProjectCwd) ? pendingProjectCwd : "";
   const validDefaultCwd = defaultCwd && !isTemporaryRuntimeProject(defaultCwd) ? defaultCwd : "";
-  const welcomeProjectCwd =
-    validPendingProjectCwd || validDefaultCwd || visibleAgents[0]?.cwd || "~";
+  const welcomeProjectCwd = validDefaultCwd || "~";
   const inputProjectCwd = activeAgent?.projectCwd ?? activeAgent?.cwd ?? welcomeProjectCwd;
-  const inputProjectName =
-    projectNames[inputProjectCwd] ?? inputProjectCwd.split(/[\\/]/).filter(Boolean).pop() ?? inputProjectCwd;
   const agentSenderLabels = useMemo(
     () => Object.fromEntries(agents.map((agent) => [
       agent.id,
-      agentNames[agent.id] || (!agent.parentAgentId ? "Main Agent" : agentDisplayName(agent, agentNames)),
+      agent.id === PERSONAL_AGENT_ID ? "Nova" : agentDisplayName(agent, agentNames),
     ])),
     [agents, agentNames],
   );
   const availableProjectCwds = Array.from(
     new Set([
-      ...rootsByProject.keys(),
+      ...Object.keys(projectNames),
+      ...agents.map((agent) => agent.projectCwd ?? agent.cwd),
       ...(validDefaultCwd ? [validDefaultCwd] : []),
       inputProjectCwd,
     ].filter((cwd) => !isTemporaryRuntimeProject(cwd))),
   );
+  const projects = availableProjectCwds.filter((path) => path !== "~").map((path) => ({
+    path,
+    name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+  }));
   const streamingText = activeAgent?.streamingText ?? "";
   const slashCommands = slashCommandMenuDismissed ? [] : matchingSlashCommands(input);
   const fileMention = fileMentionMenuDismissed ? null : findFileMention(input, cursorPosition);
@@ -2401,6 +1775,22 @@ export function AppShell() {
         data: { type: "context_instructions", items: snapshot.contextFiles },
       },
     ];
+    const labels: Record<string, string> = {
+      "nova.activity_preview": "动态预览",
+      "nova.personal_activity": "本轮动态",
+      "nova.personal_bridge": "会话交接",
+      "nova_studio.heartbeat_context": "主动消息",
+    };
+    for (const [index, item] of (snapshot.personalContext ?? []).entries()) {
+      entries.push({
+        id: `context-personal-${item.kind}-${item.kind === "nova_studio.heartbeat_context" ? index : 0}`,
+        role: labels[item.kind] ?? "个人上下文",
+        className: "instruction",
+        preview: (item.kind === "nova.activity_preview" ? "下次提问时刷新 · " : item.kind === "nova.personal_activity" ? "最近一轮载入 · " : "")
+          + (item.content.split("\n").slice(1).join(" ").replace(/\s+/g, " ").slice(0, 200) || item.content),
+        data: { type: "context_personal", content: item.content },
+      });
+    }
     if (userMemoryMatch) {
       entries.splice(1, 0, {
         id: "context-user-memory",
@@ -2421,21 +1811,38 @@ export function AppShell() {
     }
     return entries;
   }, [activeAgent?.contextSnapshot]);
-  const chatMessages = useMemo(() => {
-    const grouped: AgentState["messages"] = [];
-    for (const message of activeAgent?.messages ?? []) {
-      if (message.role === "agent_batch") continue;
-      const previous = grouped[grouped.length - 1];
-      if (message.role === "tool" && previous?.role === "tool") {
-        grouped[grouped.length - 1] = {
-          ...previous,
-          toolCalls: [...(previous.toolCalls ?? []), ...(message.toolCalls ?? [])],
-        };
-      } else {
-        grouped.push(message);
+  useEffect(() => {
+    setSelectedTrajectoryEntry((previous) => {
+      if (!previous?.id.startsWith("context-personal-")) return previous;
+      const current = trajectoryContextEntries.find((entry) => entry.id === previous.id);
+      return current ? { id: current.id, label: current.role, data: current.data } : null;
+    });
+  }, [trajectoryContextEntries]);
+
+  useEffect(() => {
+    if (!activeAgent || !selectedTrajectoryEntry) return;
+    const { id, data } = selectedTrajectoryEntry;
+    const row = data as { responseId?: string; type?: string };
+    const current = activeAgent.messages.find(m => m.id === id || (
+      row.responseId && m.responseId === row.responseId &&
+      ((row.type === "streaming_thinking" && m.role === "thinking") ||
+       (row.type === "streaming_assistant" && m.role === "assistant"))
+    ));
+    if (current && current !== data) {
+      setSelectedTrajectoryEntry({ ...selectedTrajectoryEntry, id: current.id, data: current });
+    } else if (row.responseId && row.responseId === activeAgent.currentResponseId && row.type?.startsWith("streaming_")) {
+      const content = row.type === "streaming_thinking" ? activeAgent.streamingThinking : activeAgent.streamingText;
+      if (content && content !== (data as { content?: string }).content) {
+        const timer = window.setTimeout(() => setSelectedTrajectoryEntry({ ...selectedTrajectoryEntry, data: { ...row, content } }), 120);
+        return () => window.clearTimeout(timer);
       }
     }
-    return grouped;
+  }, [activeAgent?.messages, activeAgent?.streamingText, activeAgent?.streamingThinking, activeAgent?.currentResponseId, selectedTrajectoryEntry]);
+
+  const chatMessages = useMemo(() => {
+    return (activeAgent?.messages ?? []).filter(({ role }) =>
+      role !== "agent_batch" && role !== "thinking" && role !== "tool" && role !== "memory"
+    );
   }, [activeAgent?.messages]);
   const actionableAssistantMessageIds = useMemo(() => {
     const ids = new Set<string>();
@@ -2645,17 +2052,6 @@ export function AppShell() {
     });
   }, [activeAgent?.id, activeAgent?.messages, updateAgent]);
 
-  const handleForkMessage = useCallback((message: AgentState["messages"][number]) => {
-    if (!activeAgent || !message.entryId) return;
-    void forkSession(activeAgent.id, message.entryId)
-      .then(() => new Promise((resolve) => window.setTimeout(resolve, 180)))
-      .then(async () => {
-        await requestMessages(activeAgent.id);
-        const infos = await listAgents();
-        syncAgents(infos);
-      })
-      .catch((forkError) => setError(forkError instanceof Error ? forkError.message : String(forkError)));
-  }, [activeAgent?.id, syncAgents]);
   const showConversationMinimap =
     conversationPairs.length >= CONVERSATION_MINIMAP_PAIR_THRESHOLD;
 
@@ -2664,6 +2060,42 @@ export function AppShell() {
     isNearBottomRef.current = false;
     scrollRef.current?.removeAttribute("data-follow-latest");
   }, []);
+
+  const loadingHistory = useRef(false);
+  const historyAnchor = useRef<{ height: number; top: number } | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const loadOlder = useCallback(async () => {
+    const before = activeAgent?.historyBefore;
+    if (!before || loadingHistory.current || conversationView !== "chat") return;
+    loadingHistory.current = true;
+    setHistoryError(false);
+    try {
+      const page = await personalHistoryPage(before);
+      const current = useAgentStore.getState().agents.find(item => item.id === PERSONAL_AGENT_ID);
+      const container = scrollRef.current;
+      if (useAgentStore.getState().activeAgentId !== PERSONAL_AGENT_ID || !current || current.historyBefore !== before || !container) return;
+      const older = hydrateMessages(page.messages, page.feedback);
+      pauseConversationFollow();
+      historyAnchor.current = { height: container.scrollHeight, top: container.scrollTop };
+      updateAgent(current.id, {
+        historyBefore: page.before, historyExpanded: true,
+        messages: [...older, ...current.messages],
+      });
+    } catch {
+      setHistoryError(true);
+    } finally {
+      loadingHistory.current = false;
+    }
+  }, [activeAgent?.historyBefore, conversationView, pauseConversationFollow, updateAgent]);
+
+  useLayoutEffect(() => {
+    const anchor = historyAnchor.current;
+    const container = scrollRef.current;
+    if (!anchor || !container) return;
+    historyAnchor.current = null;
+    container.scrollTop = anchor.top + container.scrollHeight - anchor.height;
+    lastConversationScrollTopRef.current = container.scrollTop;
+  }, [activeAgent?.messages]);
 
   const handleConversationScroll = useCallback(() => {
     const container = scrollRef.current;
@@ -2674,6 +2106,7 @@ export function AppShell() {
     const rangeChanged = Math.abs(scrollRange - lastConversationScrollRangeRef.current) > 1;
     const movedUp = scrollTop < lastConversationScrollTopRef.current - 0.5;
 
+    if (movedUp && scrollTop < 90) void loadOlder();
     if (!rangeChanged && movedUp && !isNearBottom) {
       pauseConversationFollow();
     } else if (isNearBottom && !movedUp) {
@@ -2684,7 +2117,7 @@ export function AppShell() {
     lastConversationScrollTopRef.current = scrollTop;
     lastConversationScrollRangeRef.current = scrollRange;
     setShowScrollToBottom(!isNearBottom && scrollRange > 0);
-  }, [pauseConversationFollow]);
+  }, [pauseConversationFollow, loadOlder]);
 
   const handleConversationWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
     if (event.deltaY >= 0) return;
@@ -2695,7 +2128,8 @@ export function AppShell() {
       if (target.scrollTop > 0 || style.overscrollBehaviorY !== "auto") return;
     }
     pauseConversationFollow();
-  }, [pauseConversationFollow]);
+    if (event.currentTarget.scrollTop <= 0) void loadOlder();
+  }, [pauseConversationFollow, loadOlder]);
 
   const scrollConversationToBottom = useCallback(() => {
     const container = scrollRef.current;
@@ -2724,7 +2158,7 @@ export function AppShell() {
   }, [activeId, scrollConversationToBottom]);
 
   useLayoutEffect(() => {
-    if (conversationView !== "chat" || settingsOpen) return;
+    if (conversationView !== "chat" || !chatOpen) return;
     // A freshly opened session always lands on its newest message, even when a
     // stray scroll event (previous session's momentum, scrollTop clamping)
     // flipped the follow flag while the history was still loading.
@@ -2736,7 +2170,7 @@ export function AppShell() {
   }, [
     activeId,
     conversationView,
-    settingsOpen,
+    chatOpen,
     activeAgent?.status,
     activeAgent?.messages,
     activeAgent?.streamingThinking,
@@ -2771,7 +2205,20 @@ export function AppShell() {
     ]).catch((trajectoryError) => {
       setError(trajectoryError instanceof Error ? trajectoryError.message : String(trajectoryError));
     });
-  }, [conversationView, activeId, activeAgent?.status]);
+  }, [conversationView, activeId, activeAgent?.status, activeAgent?.messages[activeAgent.messages.length - 1]?.id]);
+
+  useEffect(() => {
+    if (conversationView !== "trajectory" || activeId !== PERSONAL_AGENT_ID) return;
+    const refresh = () => {
+      if (!document.hidden) void requestContextSnapshot(activeId).catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [conversationView, activeId]);
 
   const selectTrajectoryEntry = useCallback((entry: SelectedTrajectoryEntry) => {
     setSelectedTrajectoryEntry(entry);
@@ -2811,59 +2258,11 @@ export function AppShell() {
     };
   }, [fileMention?.query, inputProjectCwd, fileMentionMenuDismissed]);
 
-  useEffect(() => {
-    if (!projectPickerOpen) return;
-    const closePicker = (event: MouseEvent) => {
-      if (!projectPickerRef.current?.contains(event.target as Node) && !projectTriggerRef.current?.contains(event.target as Node)) {
-        setProjectPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", closePicker);
-    return () => document.removeEventListener("mousedown", closePicker);
-  }, [projectPickerOpen]);
-
-  useEffect(() => {
-    if (!modelPickerOpen) return;
-    const closePicker = (event: MouseEvent) => {
-      if (!modelPickerRef.current?.contains(event.target as Node) && !modelTriggerRef.current?.contains(event.target as Node)) {
-        setModelPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", closePicker);
-    return () => document.removeEventListener("mousedown", closePicker);
-  }, [modelPickerOpen]);
-
-  useEffect(() => {
-    if (!permissionPickerOpen) return;
-    const closePicker = (event: MouseEvent) => {
-      if (!permissionPickerRef.current?.contains(event.target as Node) && !permissionTriggerRef.current?.contains(event.target as Node)) {
-        setPermissionPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", closePicker);
-    return () => document.removeEventListener("mousedown", closePicker);
-  }, [permissionPickerOpen]);
-
-  useEffect(() => {
-    if (!modelPickerOpen && !permissionPickerOpen && !projectPickerOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      const trigger = modelPickerOpen ? modelTriggerRef.current
-        : permissionPickerOpen ? permissionTriggerRef.current
-        : projectTriggerRef.current;
-      setModelPickerOpen(false);
-      setPermissionPickerOpen(false);
-      setProjectPickerOpen(false);
-      trigger?.focus();
-    };
-    document.addEventListener("keydown", closeOnEscape, true);
-    return () => document.removeEventListener("keydown", closeOnEscape, true);
-  }, [modelPickerOpen, permissionPickerOpen, projectPickerOpen]);
-
-  const pendingPermission = activeAgent?.pendingPermission ?? null;
-  const pendingPermissionAgentId = activeAgent?.id ?? null;
+  const permissionAgent = activeAgent?.pendingPermission
+    ? activeAgent
+    : agents.find((agent) => agent.pendingPermission);
+  const pendingPermission = permissionAgent?.pendingPermission ?? null;
+  const pendingPermissionAgentId = permissionAgent?.id ?? null;
   useEffect(() => {
     if (!pendingPermission || !pendingPermissionAgentId) return;
     // Capture phase so the dialog consumes Enter/Esc before the composer
@@ -2939,7 +2338,7 @@ export function AppShell() {
   }, [availableModels, defaultModel, defaultProvider, setDefaultModel, setDefaultProvider]);
 
   // The model directory lives in models.json; this is the only reader, so the
-  // settings page and the picker always render the same set.
+  // settings page always shows the current catalog.
   const refreshModelCatalog = useCallback(async () => {
     const catalog = await getModelCatalog();
     useAgentStore.getState().setModelCatalog(catalog);
@@ -2954,8 +2353,14 @@ export function AppShell() {
       })
       .catch(() => setAgentsLoaded(true));
 
+    void ensurePersonalAgent().then((info) => {
+      if (!info) return;
+      if (!useAgentStore.getState().getAgent(info.id)) addAgent(agentStateFromInfo(info));
+      return requestMessages(info.id);
+    }).catch((cause) => setError(String(cause)));
+
     void refreshModelCatalog().catch((reason) => console.error("[AppShell] initial model refresh failed:", reason));
-  }, [refreshModelCatalog]);
+  }, [addAgent, refreshModelCatalog, syncAgents]);
 
   // models.json can also be edited outside the app (hand edits, `nova` CLI), so
   // re-read the directory whenever the window regains focus.
@@ -3042,28 +2447,22 @@ export function AppShell() {
       const args = slashMatch[2]?.trim() ?? "";
       try {
         if (command === "model") {
-          setModelPickerOpen(true);
+          navigate("settings");
+          setSettingsSection("chat");
         } else {
-          if (!activeId) throw new Error(`/${command} 需要先创建一个会话`);
-          if (command === "new") {
-            await startNewSession(activeId);
-          } else if (command === "compact") {
+          if (["new", "name", "fork", "clone", "tree", "resume", "import"].includes(command)) {
+            throw new Error("Nova 使用同一条对话时间轴");
+          }
+          if (!activeId) throw new Error("请先向 Nova 发送一条消息");
+          if (command === "compact") {
             await compactSession(activeId, args || undefined);
-          } else if (command === "name") {
-            if (!args) throw new Error("用法：/name <会话名称>");
-            await setSessionName(activeId, args);
-            setAgentNames((names) => {
-              const next = { ...names, [activeId]: args };
-              localStorage.setItem(AGENT_NAMES_KEY, JSON.stringify(next));
-              return next;
-            });
           } else if (command === "session") {
             await requestSessionStats(activeId);
           } else if (command === "copy") {
             const lastReply = [...(activeAgent?.messages ?? [])]
               .reverse()
               .find((message) => message.role === "assistant")?.content;
-            if (!lastReply) throw new Error("当前会话还没有可复制的 Nova 回复");
+            if (!lastReply) throw new Error("还没有可复制的 Nova 回复");
             await navigator.clipboard.writeText(lastReply);
           } else if (BUILTIN_SLASH_COMMANDS.some((item) => item.name === command)) {
             throw new Error(`/${command} 尚未在 Studio 中实现，请暂时在 Nova CLI 中使用`);
@@ -3088,71 +2487,22 @@ export function AppShell() {
 
   const sendRegularPrompt = async () => {
     const text = input.trim();
-    if (!text || isSending) return;
+    if (!text || sendInProgress.current) return;
 
+    sendInProgress.current = true;
     setIsSending(true);
 
     try {
       let agentId = activeId;
 
-      // Spawn agent if none exists
       if (!agentId) {
-        const cwd = welcomeProjectCwd;
-        const canUseWorktree = worktreeEnabled ? await checkWorktreeAvailable(cwd).catch(() => false) : false;
-        const info = await spawnAgent(
-          cwd,
-          defaultModel || undefined,
-          defaultProvider || undefined,
-          worktreeEnabled && canUseWorktree ? true : undefined,
-        );
-
-        // The homepage policy belongs to the next session. Queue it before the
-        // first prompt so the Agent never starts work with a looser or stricter
-        // permission mode than the one the user selected.
+        const info = await ensurePersonalAgent(welcomeProjectCwd, defaultModel || undefined, defaultProvider || undefined);
+        if (!info) throw new Error("无法启动 Nova");
         await setToolPermissionMode(info.id, defaultToolPermissionMode);
-
-        const newAgent: AgentState = {
-          id: info.id,
-          parentAgentId: info.parent_agent_id,
-          createdBy: info.created_by,
-          name: null,
-          avatarId: getOrAssignAgentAvatar(info.id),
-          status: info.status,
-          cwd: info.cwd,
-          projectCwd: info.project_cwd ?? null,
-          worktree: info.worktree ?? null,
-          model: info.model,
-          messages: [],
-          createdAt: info.created_at,
-          lastActivityAt: info.last_activity_at || info.created_at,
-          messageCount: info.message_count,
-          streamingText: "",
-          streamingThinking: "",
-          activeToolCalls: new Map(),
-          modelMeta: null,
-          contextUsage: null,
-          lastTurnUsage: null,
-          sessionUsage: null,
-          executionTraces: [],
-          contextSnapshot: null,
-          autoCompactionEnabled: true,
-          toolPermissionMode: defaultToolPermissionMode,
-          pendingPermission: null,
-          liveUsage: null,
-          outputSinceLastUserInput: 0,
-        };
-        addAgent(newAgent);
+        if (!useAgentStore.getState().getAgent(info.id)) addAgent(agentStateFromInfo(info));
         agentId = info.id;
-        setPendingProjectCwd(null);
       }
 
-      // Add user message to UI immediately
-      const msgAttachments = pendingAttachments.map((att) => ({
-        name: att.name,
-        mimeType: att.mimeType,
-        isImage: att.isImage,
-      }));
-      addUserMessage(agentId, text, msgAttachments.length > 0 ? msgAttachments : undefined);
       const fileReferences = selectedFileReferences
         .filter((path) => text.includes(`@${path}`))
         .map((path) => ({ path }));
@@ -3176,6 +2526,21 @@ export function AppShell() {
         finalMessage = text + fileContexts;
       }
 
+      await sendPrompt(
+        agentId,
+        finalMessage,
+        images.length > 0 ? images : undefined,
+        fileReferences.length > 0 ? fileReferences : undefined,
+        activeDelegatedAgents.length > 0 ? activeDelegatedAgents.map((agent) => agent.id) : undefined,
+      );
+      // Add user message to UI immediately
+      const msgAttachments = pendingAttachments.map((att) => ({
+        name: att.name,
+        mimeType: att.mimeType,
+        isImage: att.isImage,
+      }));
+      addUserMessage(agentId, text, msgAttachments.length > 0 ? msgAttachments : undefined);
+
       // Clear input and attachments
       setInput("");
       setHistoryIndex(-1);
@@ -3191,7 +2556,7 @@ export function AppShell() {
       const estTurnInput = Math.round(baseCtxTokens + finalMessage.length / 4);
       useAgentStore.setState((s) => ({
         agents: s.agents.map((a) =>
-          a.id === agentId
+          a.id === agentId && activeAgent?.status !== "streaming"
             ? {
                 ...a,
                 liveUsage: { input: estTurnInput, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -3200,24 +2565,13 @@ export function AppShell() {
         ),
       }));
 
-      // Send to agent via Tauri backend
-      if (activeAgent?.parentAgentId && activeAgent.status === "streaming") {
-        await steerAgent(agentId, finalMessage);
-      } else {
-        await sendPrompt(
-          agentId,
-          finalMessage,
-          images.length > 0 ? images : undefined,
-          fileReferences.length > 0 ? fileReferences : undefined,
-          activeDelegatedAgents.length > 0 ? activeDelegatedAgents.map((agent) => agent.id) : undefined,
-        );
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("Failed to send prompt:", msg);
       setError(msg);
       setTimeout(() => setError(null), 8000);
     } finally {
+      sendInProgress.current = false;
       setIsSending(false);
     }
   };
@@ -3232,43 +2586,7 @@ export function AppShell() {
       worktreeEnabled && canUseWorktree ? true : undefined,
     );
     await setToolPermissionMode(info.id, defaultToolPermissionMode);
-    const newAgent: AgentState = {
-      id: info.id,
-      parentAgentId: info.parent_agent_id,
-      createdBy: info.created_by,
-      name: todo.title,
-      avatarId: getOrAssignAgentAvatar(info.id),
-      status: info.status,
-      cwd: info.cwd,
-      projectCwd: info.project_cwd ?? null,
-      worktree: info.worktree ?? null,
-      model: info.model,
-      messages: [],
-      createdAt: info.created_at,
-      lastActivityAt: info.last_activity_at || info.created_at,
-      messageCount: info.message_count,
-      streamingText: "",
-      streamingThinking: "",
-      activeToolCalls: new Map(),
-      modelMeta: null,
-      contextUsage: null,
-      lastTurnUsage: null,
-      sessionUsage: null,
-      executionTraces: [],
-      contextSnapshot: null,
-      autoCompactionEnabled: true,
-      toolPermissionMode: defaultToolPermissionMode,
-      pendingPermission: null,
-      liveUsage: null,
-      outputSinceLastUserInput: 0,
-    };
-    addAgent(newAgent);
-    setActiveAgent(info.id);
-    setAgentNames((names) => {
-      const next = { ...names, [info.id]: todo.title };
-      localStorage.setItem(AGENT_NAMES_KEY, JSON.stringify(next));
-      return next;
-    });
+    addAgent({ ...agentStateFromInfo(info), name: todo.title });
     await setSessionName(info.id, todo.title).catch(() => undefined);
     const prompt = [
       "请处理以下 Nova 待办。",
@@ -3282,9 +2600,6 @@ export function AppShell() {
     ].join("\n\n");
     addUserMessage(info.id, prompt);
     await sendPrompt(info.id, prompt);
-    setTodosOpen(false);
-    setSchedulesOpen(false); setTeamsOpen(false);
-    setConversationView("chat");
     return { agentId: info.id, sessionId: info.id };
   };
 
@@ -3368,82 +2683,116 @@ export function AppShell() {
     };
   }, []);
 
-  const handleSelectAgent = useCallback((agentId: string) => {
-    setTodosOpen(false);
-    setSchedulesOpen(false); setTeamsOpen(false);
-    setSettingsOpen(false);
-    setConversationView("chat");
-    setActiveAgent(agentId);
-    void activateAgent(agentId)
-      .then((info) => {
-        // 在回调触发时读当前状态，而不是闭包捕获 agentsById：agentsById 每个流式
-        // token 都会重建，放进依赖数组会让这个回调每次都换引用，进而击穿所有
-        // 把它当下传 prop 的 memo 组件。
-        const currentMessageCount = useAgentStore.getState().getAgent(agentId)?.messageCount ?? 0;
-        const existingAgent = useAgentStore.getState().getAgent(agentId);
-        const incomingActivity = info.last_activity_at || info.created_at;
-        const currentActivity = existingAgent?.lastActivityAt;
-        updateAgent(agentId, {
-          status: info.status,
-          name: info.name,
-          model: info.model,
-          // Keep the newer of backend catalog time and live UI activity.
-          lastActivityAt:
-            currentActivity && Date.parse(currentActivity) > Date.parse(incomingActivity)
-              ? currentActivity
-              : incomingActivity,
-          messageCount: Math.max(info.message_count, currentMessageCount),
-        });
-      })
-      .catch((err) => {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error("Failed to activate agent:", message);
-        updateAgent(agentId, { status: "error" });
-        setError(message);
-      });
-  }, [setActiveAgent, updateAgent]);
-
-  // ChatHistory 是 memo 组件；调用点若传内联箭头函数，每次渲染都是新引用，
-  // memo 会被击穿，所有历史消息就会在每个流式 token 上重渲染。
-  const handleOpenAgentConversation = useCallback((agentId: string, view: "chat" | "trajectory") => {
-    handleSelectAgent(agentId);
-    setConversationView(view);
-  }, [handleSelectAgent]);
-
-  /**
-   * Every "new session" entry point has to do the same two things: leave any
-   * full-page surface (待办 / 设置 covers the whole content area) and show the
-   * composer, optionally scoped to a project. Missing the first half is what
-   * made the per-project + button look dead while 待办 was open.
-   */
-  const openNewSessionComposer = useCallback((projectCwd: string | null = null) => {
-    setPendingProjectCwd(projectCwd);
-    setActiveAgent(null);
-    setSettingsOpen(false);
-    setTodosOpen(false);
-    setSchedulesOpen(false); setTeamsOpen(false);
-    setConversationView("chat");
-  }, [setActiveAgent]);
-
-  /**
-   * 从折叠态侧边栏点「设置」时，左侧会停留在图标模式（sidebar-collapsed-nav），
-   * 设置分类（外观/模型/记忆/个性化/活跃度）不展开，用户还得再点一次「展开侧边栏」
-   * 才看得到带文字的分类。所以进入设置页统一展开侧边栏；设置页内的「收起侧边栏」
-   * 按钮仍直接调 setSidebarCollapsed(true)，这里不会再把用户手动收起的结果顶回去。
-   */
-  const openSettings = useCallback(() => {
-    setTodosOpen(false);
-    setSchedulesOpen(false); setTeamsOpen(false);
-    setSettingsOpen(true);
-    setSidebarCollapsed(false);
+  const handleSelectAgent = useCallback((agentId: string, view: WorkerSessionView = "chat") => {
+    if (agentId === PERSONAL_AGENT_ID) return;
+    setWorkerSessionView(view);
+    setTaskDetailId(agentId);
+    const ready = activateAgent(agentId);
+    workerActivation.current = { agentId, ready };
+    void ready.catch((cause) => setError(String(cause)));
   }, []);
 
-  const handleEditAgent = useCallback((agent: AgentState) => {
-    setEditingAgent({
-      id: agent.id,
-      name: agentDisplayName(agent, agentNames),
-    });
-  }, [agentNames]);
+  const handleLoadWorkerTraces = useCallback((agentId: string) => {
+    const activation = workerActivation.current;
+    if (activation?.agentId === agentId) {
+      void activation.ready.then(() => requestExecutionTraces(agentId)).catch((cause) => setError(String(cause)));
+    }
+  }, []);
+
+  const navigate = (page: "chat" | "tasks" | "memory" | "attention" | "settings" | "workers" | "profiles" | "experiments") => {
+    setTodosOpen(page === "tasks");
+    setSchedulesOpen(page === "attention");
+    setTeamsOpen(page === "workers");
+    setExperimentsOpen(page === "experiments");
+    setProfilesOpen(page === "profiles");
+    setSettingsOpen(page === "memory" || page === "settings");
+    if (page === "memory") setSettingsSection("memory");
+    if (page === "settings") setSettingsSection("appearance");
+    if (page === "chat") setConversationView("chat");
+  };
+
+  useEffect(() => {
+    if (schedulesOpen) void getPersonalReflection().then(setReflectionEnabled).catch((cause) => setError(String(cause)));
+  }, [schedulesOpen]);
+
+  const toggleReflection = async () => {
+    const enabled = !reflectionEnabled;
+    setReflectionSaving(true);
+    try {
+      await setPersonalReflection(enabled);
+      setReflectionEnabled(enabled);
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setReflectionSaving(false);
+    }
+  };
+
+  const saveChatSetting = async (save: () => void | Promise<void>) => {
+    setChatSettingsSaving(true);
+    try {
+      await save();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setChatSettingsSaving(false);
+    }
+  };
+
+  const selectChatModel = (model: AvailableModel) => saveChatSetting(async () => {
+    if (activeAgent) {
+      await setModel(activeAgent.id, model.provider, model.id);
+      updateAgent(activeAgent.id, {
+        model: model.id,
+        modelMeta: {
+          id: model.id,
+          provider: model.provider,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          maxTokens: model.maxTokens,
+          reasoning: model.reasoning,
+          images: model.images,
+        },
+      });
+    } else {
+      setDefaultModel(model.id);
+      setDefaultProvider(model.provider);
+    }
+  });
+
+  const selectChatPermission = (mode: ToolPermissionMode) => saveChatSetting(async () => {
+    if (activeAgent) {
+      await setToolPermissionMode(activeAgent.id, mode);
+      updateAgent(activeAgent.id, { toolPermissionMode: mode });
+    } else {
+      setDefaultToolPermissionMode(mode);
+    }
+  });
+
+  const selectWorkspace = (path: string) => saveChatSetting(async () => {
+    if (activeAgent) {
+      const info = await setPersonalWorkspace(path);
+      updateAgent(info.id, { cwd: info.cwd, projectCwd: info.project_cwd ?? null });
+      setSelectedFileReferences([]);
+      await requestMessages(info.id);
+    } else {
+      setDefaultCwd(path);
+      setSelectedFileReferences([]);
+    }
+  });
+
+  const chooseWorkspace = async () => {
+    try {
+      const path = await open({ directory: true, multiple: false, title: "选择 Nova 的工作目录" });
+      if (path) await selectWorkspace(path);
+    } catch (cause) {
+      setError(String(cause));
+    }
+  };
+
+  const selectedModelIndex = availableModels.findIndex(
+    (model) => model.id === activeModelId && (!activeModelProvider || model.provider === activeModelProvider),
+  );
 
   const handleChooseBackground = async () => {
     const selected = await open({
@@ -3462,9 +2811,9 @@ export function AppShell() {
 
   return (
     <div
-      className={`relative h-screen w-screen overflow-hidden bg-bg-primary ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}${!settingsOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen ? " studio-root-dock-open" : ""}`}
+      className={`relative h-screen w-screen overflow-hidden bg-bg-primary sidebar-is-collapsed${chatOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen ? " studio-root-dock-open" : ""}`}
       data-app-theme={theme}
-      data-custom-background={!isGlacierGlass && !isGlassWalkers && customBgUrl ? "true" : "false"}
+      data-custom-background={!isGlacierGlass && !isGlassWalkers && !isPixelNight && customBgUrl ? "true" : "false"}
       style={{ "--conversation-sidebar-width": `${workbenchPanelWidth}px` } as CSSProperties}
     >
       <Background />
@@ -3559,323 +2908,91 @@ export function AppShell() {
       <div className="app-workspace relative z-10 flex h-full flex-col">
         {/* Body row: sidebar + main */}
         <div className="relative flex flex-1 min-h-0">
-        {/* Sidebar */}
-        <aside
-          className={`studio-sidebar glass-panel relative z-20 flex shrink-0 flex-col ${sidebarCollapsed ? "studio-sidebar-collapsed" : ""}`}
-        >
-          <nav className="sidebar-collapsed-nav" aria-label="折叠侧边栏" aria-hidden={!sidebarCollapsed} inert={!sidebarCollapsed}>
-              <button
-                type="button"
-                className="sidebar-collapsed-logo"
-                onClick={() => setSidebarCollapsed(false)}
-                aria-label="展开侧边栏"
-                data-tooltip="展开侧边栏"
-              >
-                {userAvatar ? <img src={userAvatar} alt="用户头像" /> : <span className="sidebar-collapsed-wordmark" aria-hidden="true">N</span>}
-                <PanelLeftOpen className="sidebar-collapsed-expand-icon" size={20} />
-              </button>
-              {settingsOpen ? (
-                <>
-                  <button type="button" className="sidebar-collapsed-action" onClick={() => setSettingsOpen(false)} aria-label="返回主页" data-tooltip="返回主页"><ArrowLeft size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "appearance" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("appearance")} aria-label="外观设置" data-tooltip="外观设置"><Palette size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "models" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("models")} aria-label="模型设置" data-tooltip="模型设置"><Bot size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "search" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("search")} aria-label="网络搜索" data-tooltip="网络搜索"><Globe size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "memory" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("memory")} aria-label="记忆设置" data-tooltip="记忆设置"><Brain size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "personalization" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("personalization")} aria-label="个性化设置" data-tooltip="个性化设置"><UserRound size={19} /></button>
-                  <button type="button" className={`sidebar-collapsed-action ${settingsSection === "activity" ? "sidebar-settings-button-active" : ""}`} onClick={() => setSettingsSection("activity")} aria-label="活跃度" data-tooltip="活跃度"><ChartNoAxesColumnIncreasing size={19} /></button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="sidebar-collapsed-action"
-                    onClick={() => openNewSessionComposer()}
-                    aria-label="新会话"
-                    data-tooltip="新会话"
-                  >
-                    <Plus size={20} />
-                  </button>
-                  <button type="button" className={`sidebar-collapsed-action ${todosOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTeamsOpen(false); setTodosOpen(true); }} aria-label="待办" aria-current={todosOpen ? "page" : undefined} data-tooltip="待办"><ListTodo size={19} />{todoWarningBadge}</button>
-                  <button type="button" className={`sidebar-collapsed-action ${schedulesOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); setTeamsOpen(false); }} aria-label="定时任务" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="定时任务"><CalendarClock size={19} />{scheduleBadge}</button>
-                  <button type="button" className={`sidebar-collapsed-action ${teamsOpen ? "sidebar-settings-button-active" : ""}`} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }} aria-label="Agent Teams" aria-current={teamsOpen ? "page" : undefined} data-tooltip="Agent Teams"><Bot size={19} /></button>
-                  <button type="button" className="sidebar-collapsed-action" onClick={() => setSidebarCollapsed(false)} aria-label="查看工作区" data-tooltip="查看工作区"><FolderOpen size={19} /></button>
-                  <button type="button" className="sidebar-collapsed-action sidebar-collapsed-github" onClick={() => void openUrl("https://github.com/DongZiJie1/nova-agent")} aria-label="打开 Nova Agent GitHub" data-tooltip="Nova Agent GitHub"><GithubMark size={19} /></button>
-                  <button type="button" className="sidebar-collapsed-action sidebar-collapsed-settings" onClick={openSettings} aria-label="设置" data-tooltip="设置"><Settings size={19} /></button>
-                </>
-              )}
-          </nav>
-          <div className="sidebar-expanded-content" aria-hidden={sidebarCollapsed} inert={sidebarCollapsed}>
-          {settingsOpen ? (
-            <div className="settings-sidebar-content">
-              <header className="settings-sidebar-header">
-                <button
-                  type="button"
-                  className="settings-back-button"
-                  onClick={() => setSettingsOpen(false)}
-                >
-                  <ArrowLeft size={16} />
-                  <span>返回</span>
-                </button>
-                <h1>设置</h1>
-                <button
-                  type="button"
-                  className="sidebar-collapse-button"
-                  onClick={() => setSidebarCollapsed(true)}
-                  aria-label="收起侧边栏"
-                  title="收起侧边栏"
-                >
-                  <PanelLeftClose size={18} />
-                </button>
-              </header>
-              <nav className="settings-sidebar-nav" aria-label="设置分类">
-                <button type="button" className={`settings-category-button ${settingsSection === "appearance" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("appearance")}>
-                  <Palette size={16} />
-                  <span>外观</span>
-                </button>
-                  <button type="button" className={`settings-category-button ${settingsSection === "models" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("models")}>
-                    <Bot size={16} />
-                    <span>模型</span>
-                  </button>
-                  <button type="button" className={`settings-category-button ${settingsSection === "search" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("search")}>
-                    <Globe size={16} />
-                    <span>网络搜索</span>
-                  </button>
-                  <button type="button" className={`settings-category-button ${settingsSection === "memory" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("memory")}>
-                    <Brain size={16} />
-                    <span>记忆</span>
-                  </button>
-                  <button type="button" className={`settings-category-button ${settingsSection === "personalization" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("personalization")}>
-                    <UserRound size={16} />
-                    <span>个性化</span>
-                  </button>
-                <button type="button" className={`settings-category-button ${settingsSection === "activity" ? "settings-category-button-active" : ""}`} onClick={() => setSettingsSection("activity")}>
-                  <ChartNoAxesColumnIncreasing size={16} />
-                  <span>活跃度</span>
-                </button>
-              </nav>
-            </div>
-          ) : (
-            <>
-              <header className="sidebar-header">
-                <div className="sidebar-brand">
-                  <span className="sidebar-brand-banner">
-                    <span className="sidebar-brand-name"><strong>NOVA</strong><span>STUDIO</span></span>
-                    <button
-                      type="button"
-                      className="sidebar-collapse-button"
-                      onClick={() => setSidebarCollapsed(true)}
-                      aria-label="收起侧边栏"
-                      title="收起侧边栏"
-                    >
-                      <PanelLeftClose size={16} />
-                    </button>
-                  </span>
-                </div>
-                <nav className="sidebar-nav" aria-label="快捷入口">
-                  <button
-                    type="button"
-                    className="sidebar-nav-row sidebar-new-chat"
-                    onClick={() => openNewSessionComposer()}
-                  >
-                    <span className="sidebar-nav-icon">
-                      <Plus size={15} />
-                    </span>
-                    <span className="sidebar-nav-label">新会话</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-nav-row ${todosOpen ? "sidebar-nav-row-active" : ""}`}
-                    aria-current={todosOpen ? "page" : undefined}
-                    onClick={() => { setSettingsOpen(false); setSchedulesOpen(false); setTeamsOpen(false); setTodosOpen(true); }}
-                  >
-                    <span className="sidebar-nav-icon">
-                      <ListTodo size={15} />
-                    </span>
-                    <span className="sidebar-nav-label">待办</span>
-                    {todoWarningBadge}
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-nav-row sidebar-nav-row-child ${schedulesOpen ? "sidebar-nav-row-active" : ""}`}
-                    aria-current={schedulesOpen ? "page" : undefined}
-                    onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(true); setTeamsOpen(false); }}
-                  >
-                    <span className="sidebar-nav-icon">
-                      <CalendarClock size={14} />
-                    </span>
-                    <span className="sidebar-nav-label">定时任务</span>
-                    {scheduleBadge}
-                  </button>
-                  <button type="button" className={`sidebar-nav-row sidebar-nav-row-child ${teamsOpen ? "sidebar-nav-row-active" : ""}`} aria-current={teamsOpen ? "page" : undefined} onClick={() => { setSettingsOpen(false); setTodosOpen(false); setSchedulesOpen(false); setTeamsOpen(true); }}><span className="sidebar-nav-icon"><Bot size={14} /></span><span className="sidebar-nav-label">Agent Teams</span></button>
-                </nav>
-              </header>
+        <aside className="studio-sidebar studio-sidebar-collapsed glass-panel relative z-20 flex shrink-0 flex-col">
+          <nav className="sidebar-collapsed-nav personal-nav" aria-label="Nova 导航">
+            <span className="personal-nav-brand" aria-label="Nova">
+              <NovaAvatarImage avatarId={activeAgent?.avatarId ?? getOrAssignAgentAvatar(PERSONAL_AGENT_ID)} alt="" />
+            </span>
+            <div className="personal-nav-links">
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("chat")} aria-label="对话" aria-current={chatOpen ? "page" : undefined} data-tooltip="对话"><MessageSquare size={19} /></button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("tasks")} aria-label="任务" aria-current={todosOpen || teamsOpen ? "page" : undefined} data-tooltip="任务"><ListTodo size={19} />{todoWarningBadge}</button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("memory")} aria-label="记忆" aria-current={settingsOpen && settingsSection === "memory" ? "page" : undefined} data-tooltip="记忆"><Brain size={19} /></button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("attention")} aria-label="主动关注" aria-current={schedulesOpen ? "page" : undefined} data-tooltip="主动关注"><CalendarClock size={19} />{scheduleBadge}</button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("profiles")} aria-label="Bot" aria-current={profilesOpen ? "page" : undefined} data-tooltip="Bot"><Bot size={19} /></button>
+              <button type="button" className="sidebar-collapsed-action" onClick={() => navigate("experiments")} aria-label="模型实验" aria-current={experimentsOpen ? "page" : undefined} data-tooltip="模型实验"><FlaskConical size={19} /></button>
 
-              <div className="sidebar-workspace-heading">
-                <span>工作区</span>
-                <span className="sidebar-project-count">{rootsByProject.size}</span>
-              </div>
-              <div className="agent-tree flex-1 overflow-y-auto">
-                {rootsByProject.size === 0 && (
-                  <p className="sidebar-empty-hint">还没有会话。点击「新会话」开始。</p>
-                )}
-                {Array.from(rootsByProject.entries()).map(([cwd, projectAgents]) => (
-                  <section key={cwd} className="project-group">
-                    <button
-                      className="project-group-title"
-                      title={cwd}
-                      aria-expanded={!collapsedProjects.has(cwd)}
-                      onClick={() =>
-                        setCollapsedProjects((current) => {
-                          const next = new Set(current);
-                          if (next.has(cwd)) next.delete(cwd);
-                          else next.add(cwd);
-                          return next;
-                        })
-                      }
-                    >
-                      <span className="project-group-icon">
-                        <FolderIcon open={!collapsedProjects.has(cwd)} />
-                      </span>
-                      <span className="project-group-text">
-                        <span className="project-group-name">
-                          {projectNames[cwd] ?? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}
-                        </span>
-                        <span className="project-group-path">{cwd}</span>
-                      </span>
-                      <span className="project-group-meta">
-                        <span
-                          className="project-agent-count"
-                          title={`${projectAgents.length} 个会话`}
-                        >
-                          {projectAgents.length}
-                        </span>
-                        <span className="project-group-actions">
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="project-action"
-                            title="新建会话"
-                            onKeyDown={activateSidebarInlineAction}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openNewSessionComposer(cwd);
-                            }}
-                          >
-                            <Plus size={13} />
-                          </span>
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="project-action"
-                            title="重命名项目"
-                            onKeyDown={activateSidebarInlineAction}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditingProject({
-                                cwd,
-                                name: projectNames[cwd] ?? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd,
-                              });
-                            }}
-                          >
-                            <Pencil size={12} />
-                          </span>
-                        </span>
-                      </span>
-                      <span
-                        className={`project-group-caret ${collapsedProjects.has(cwd) ? "project-group-caret-collapsed" : ""}`}
-                      >
-                        <ChevronDown size={13} />
-                      </span>
-                    </button>
-                    <div className={`project-agents ${collapsedProjects.has(cwd) ? "project-agents-collapsed" : ""}`} aria-hidden={collapsedProjects.has(cwd)} inert={collapsedProjects.has(cwd)}>
-                      <div className="project-agents-content">
-                        {(expandedProjects.has(cwd)
-                          ? projectAgents
-                          : projectAgents.slice(0, SIDEBAR_SESSION_PREVIEW)
-                        ).map((agent) => (
-                          <AgentTreeNode
-                            key={agent.id}
-                            agent={agent}
-                            childrenByParent={childrenByParent}
-                            agentsById={agentsById}
-                            activeId={activeId}
-                            onSelect={handleSelectAgent}
-                            agentNames={agentNames}
-                            onEdit={handleEditAgent}
-                            onHide={setHidingAgent}
-                          />
-                        ))}
-                        {projectAgents.length > SIDEBAR_SESSION_PREVIEW && (
-                          <button
-                            type="button"
-                            className="project-agents-toggle"
-                            onClick={() =>
-                              setExpandedProjects((current) => {
-                                const next = new Set(current);
-                                if (next.has(cwd)) next.delete(cwd);
-                                else next.add(cwd);
-                                return next;
-                              })
-                            }
-                          >
-                            {expandedProjects.has(cwd) ? "收起" : "展开显示"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-                ))}
-              </div>
-              <footer className="sidebar-footer">
-                <button
-                  type="button"
-                  className="sidebar-settings-button"
-                  onClick={() => void openUrl("https://github.com/DongZiJie1/nova-agent")}
-                  title="在浏览器中打开 Nova Agent GitHub"
-                >
-                  <GithubMark size={15} />
-                  <span>GitHub</span>
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-settings-button ${settingsOpen ? "sidebar-settings-button-active" : ""}`}
-                  onClick={openSettings}
-                >
-                  <Settings size={15} />
-                  <span>设置</span>
-                </button>
-              </footer>
-            </>
-          )}
-          </div>
+            </div>
+            <button type="button" className="sidebar-collapsed-action personal-nav-settings" onClick={() => navigate("settings")} aria-label="设置" aria-current={settingsOpen && settingsSection !== "memory" ? "page" : undefined} data-tooltip="设置"><Settings size={19} /></button>
+          </nav>
         </aside>
 
         {/* Main */}
-        <main className={`studio-main ${hasMessages ? "studio-main-has-messages" : ""} ${todosOpen || schedulesOpen || teamsOpen || settingsOpen ? "studio-main-glass-page" : ""} relative w-full flex flex-col overflow-hidden`}>
+        <main className={`studio-main ${hasMessages ? "studio-main-has-messages" : ""} ${!chatOpen ? "studio-main-glass-page" : ""} relative w-full flex flex-col overflow-hidden`}>
           {isGlassWalkers && (
-            <GlassWalkersBackground active={!hasMessages && !(conversationView === "trajectory" && activeAgent) && !todosOpen && !schedulesOpen && !teamsOpen && !settingsOpen} />
+            <GlassWalkersBackground active={!hasMessages && !(conversationView === "trajectory" && activeAgent) && chatOpen} />
           )}
-          {isGlacierGlass && !hasMessages && !todosOpen && !schedulesOpen && !teamsOpen && !settingsOpen && (
+          {isPixelNight && chatOpen && !(conversationView === "trajectory" && activeAgent) && (
+            <div className="pixel-night-scene" aria-hidden="true" />
+          )}
+          {isGlacierGlass && !hasMessages && chatOpen && (
             <div className="glacier-glass-scene" aria-hidden="true" />
           )}
-          {teamsOpen && <AgentTeamsPage projects={Array.from(rootsByProject.keys()).map((path) => ({ path, name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path }))} onOpenSession={handleSelectAgent} onStarted={async (info, prompt, name) => {
-            addAgent({ ...agentStateFromInfo(info), name });
-            addUserMessage(info.id, prompt);
-            await setToolPermissionMode(info.id, defaultToolPermissionMode);
-            await setSessionName(info.id, name);
-            await sendPrompt(info.id, prompt);
+          {(todosOpen || teamsOpen) && <nav className="personal-section-tabs" aria-label="任务视图">
+            <button type="button" aria-pressed={todosOpen} onClick={() => navigate("tasks")}>待办</button>
+            <button type="button" aria-pressed={teamsOpen} onClick={() => navigate("workers")}>后台执行</button>
+          </nav>}
+          {teamsOpen && (
+            <section className="settings-page">
+              <div className="settings-page-inner">
+                <header className="settings-page-header"><h1>后台执行</h1></header>
+                <div className="personal-workspace-list">
+                  {personalTasks.length === 0 && <p>Nova 委派工作后，进度和结果会显示在这里。</p>}
+                  {personalTasks.map((task) => (
+                    <button key={task.taskId} type="button" onClick={() => setSelectedTaskId(task.taskId)}>
+                      <ListTodo size={17} /><span className="personal-task-title">{taskRequestText(task.delegatedTask)}</span>
+                      <span>{TASK_STATUS_LABELS[task.status]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+          {experimentsOpen && <ExperimentsPage />}
+          {profilesOpen && <AgentTeamsPage projects={projects} onOpenSession={handleSelectAgent} onStarted={async (info, name) => {
+            if (!useAgentStore.getState().agents.some(a => a.id === info.id)) {
+              addAgent({ ...agentStateFromInfo(info), name });
+            } else updateAgent(info.id, { name });
             handleSelectAgent(info.id);
+
           }} />}
-          {todosOpen && <TodoPage projects={Array.from(rootsByProject.keys()).map((path) => ({ path, name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path }))} onRunTodo={handleRunTodo} onOpenSession={(todo) => { if (todo.agentId) handleSelectAgent(todo.agentId); }} />}
+          {todosOpen && <TodoPage projects={projects} onRunTodo={handleRunTodo} onOpenSession={(todo) => { if (todo.agentId) handleSelectAgent(todo.agentId); }} />}
+          {schedulesOpen && (
+            <div className="personal-attention-bar">
+              <div>
+                <h2>主动关注</h2>
+                <p>定时结果和外部事件由 Nova 判断是否提醒。每日回顾可为已承诺的事项建立待办。</p>
+                <HeartbeatControls />
+              </div>
+              <button type="button" role="switch" aria-checked={reflectionEnabled === true}
+                disabled={reflectionEnabled === null || reflectionSaving} onClick={() => void toggleReflection()}>
+                每日回顾
+              </button>
+            </div>
+          )}
           {schedulesOpen && (
             <SchedulePage
-              projects={Array.from(rootsByProject.keys()).map((path) => ({ path, name: projectNames[path] ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path }))}
+              projects={projects}
               onOpenSession={(task) => { if (task.lastAgentId) handleSelectAgent(task.lastAgentId); }}
             />
           )}
           {settingsOpen && (
             <section className="settings-page">
               <div className={`settings-page-inner ${settingsSection === "activity" ? "settings-page-inner-activity" : ""}`}>
+                <nav className="personal-section-tabs" aria-label="设置分类">
+                  {([["appearance", "外观"], ["chat", "对话"], ["models", "模型"], ["search", "搜索"], ["memory", "记忆"], ["personalization", "个性化"], ["activity", "活跃度"]] as const).map(([section, label]) => (
+                    <button key={section} type="button" aria-pressed={settingsSection === section} onClick={() => setSettingsSection(section)}>{label}</button>
+                  ))}
+                </nav>
                 {settingsSection === "appearance" ? (
                   <>
                   <header className="settings-page-header">
@@ -3921,16 +3038,24 @@ export function AppShell() {
                       >
                         <span>玻璃漫步</span>
                       </button>
+                      <button
+                        type="button"
+                        className={`theme-switcher-option ${isPixelNight ? "theme-switcher-option-active" : ""}`}
+                        onClick={() => setTheme("pixel-night")}
+                        aria-pressed={isPixelNight}
+                      >
+                        <span>像素夜</span>
+                      </button>
                     </div>
                   </div>
 
                   {isTauri() && <DesktopPetSettings />}
 
-                  {isGlacierGlass || isGlassWalkers ? (
+                  {isGlacierGlass || isGlassWalkers || isPixelNight ? (
                     <div className="settings-card">
                       <div className="settings-card-copy">
                         <h2>桌面背景</h2>
-                        <p>{isGlassWalkers ? "玻璃漫步" : "冰川玻璃"}使用内置背景。切回明亮或暗黑即可恢复已保存的壁纸。</p>
+                        <p>{isPixelNight ? "像素夜" : isGlassWalkers ? "玻璃漫步" : "冰川玻璃"}使用内置背景。切回明亮或暗黑即可恢复已保存的壁纸。</p>
                       </div>
                     </div>
                   ) : <div className="settings-card settings-background-card">
@@ -3986,6 +3111,65 @@ export function AppShell() {
                     </label>
                   </div>}
                   </>
+                ) : settingsSection === "chat" ? (
+                  <>
+                    <header className="settings-page-header">
+                      <h1>对话</h1>
+                      <p>{activeAgent ? "配置当前 Nova 对话使用的模型、工具权限和工作目录。" : "配置 Nova 开始对话时使用的模型、工具权限和工作目录。"}</p>
+                    </header>
+                    <section className="settings-card model-settings-card">
+                      <div className="settings-card-copy"><h2>模型与权限</h2></div>
+                      <div className="model-settings-grid">
+                        <label>
+                          对话模型
+                          <select
+                            value={selectedModelIndex < 0 ? "" : String(selectedModelIndex)}
+                            disabled={chatSettingsSaving || availableModels.length === 0}
+                            onChange={(event) => {
+                              const model = availableModels[Number(event.target.value)];
+                              if (model) void selectChatModel(model);
+                            }}
+                          >
+                            {selectedModelIndex < 0 && <option value="" disabled>{activeModelId || "暂无可选模型"}</option>}
+                            {availableModels.map((model, index) => (
+                              <option key={JSON.stringify([model.provider, model.id])} value={index}>
+                                {model.name} · {model.provider}{model.authConfigured ? "" : "（未配置凭据）"}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          工具权限策略
+                          <select
+                            value={selectedToolPermissionMode}
+                            disabled={chatSettingsSaving}
+                            onChange={(event) => {
+                              const mode = TOOL_PERMISSION_MODES.find(({ value }) => value === event.target.value);
+                              if (mode) void selectChatPermission(mode.value);
+                            }}
+                          >
+                            {TOOL_PERMISSION_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                          </select>
+                          <small>{TOOL_PERMISSION_MODES.find(({ value }) => value === selectedToolPermissionMode)?.description}</small>
+                        </label>
+                      </div>
+                    </section>
+                    <section className="settings-card model-settings-card">
+                      <div className="settings-card-copy"><h2>工作区</h2></div>
+                      <div className="personal-workspace-list">
+                        {availableProjectCwds.map((path) => (
+                          <button key={path} type="button" disabled={chatSettingsSaving || path === inputProjectCwd} onClick={() => void selectWorkspace(path)}>
+                            <FolderOpen size={17} />
+                            <span>{projectNames[path] ?? (path === "~" ? "主目录" : path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? path)}<small>{path}</small></span>
+                            {path === inputProjectCwd && <span>当前</span>}
+                          </button>
+                        ))}
+                        <button type="button" disabled={chatSettingsSaving} onClick={() => void chooseWorkspace()}>
+                          <Plus size={17} />选择工作目录
+                        </button>
+                      </div>
+                    </section>
+                  </>
                 ) : settingsSection === "models" ? (
                   <ModelSettings
                     models={availableModels}
@@ -4003,7 +3187,7 @@ export function AppShell() {
               </div>
             </section>
           )}
-          {!settingsOpen && activeAgent && (
+          {chatOpen && activeAgent && (
             <button
               type="button"
               className="conversation-view-switcher"
@@ -4018,7 +3202,7 @@ export function AppShell() {
             </button>
           )}
           {/* Content area + docked workbench sidebar */}
-          <div className={`conversation-dock${!settingsOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen ? " conversation-dock-open" : ""}${dockResizing ? " conversation-dock-resizing" : ""}`}>
+          <div hidden={!chatOpen} className={`conversation-dock${chatOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen ? " conversation-dock-open" : ""}${dockResizing ? " conversation-dock-resizing" : ""}`}>
             <div className="conversation-dock-main">
           {/* Content area */}
           <div
@@ -4125,11 +3309,11 @@ export function AppShell() {
                               className={`trajectory-row trajectory-row-thinking trajectory-row-live ${selectedTrajectoryEntry?.id === "live-thinking" ? "trajectory-row-selected" : ""}`}
                               role="button"
                               tabIndex={0}
-                              onClick={() => selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { type: "streaming_thinking", content: activeAgent.streamingThinking } })}
+                              onClick={() => selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { responseId: activeAgent.currentResponseId, type: "streaming_thinking", content: activeAgent.streamingThinking } })}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
                                   event.preventDefault();
-                                  selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { type: "streaming_thinking", content: activeAgent.streamingThinking } });
+                                  selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { responseId: activeAgent.currentResponseId, type: "streaming_thinking", content: activeAgent.streamingThinking } });
                                 }
                               }}
                             >
@@ -4170,11 +3354,11 @@ export function AppShell() {
                               className={`trajectory-row trajectory-row-assistant trajectory-row-live ${selectedTrajectoryEntry?.id === "live-assistant" ? "trajectory-row-selected" : ""}`}
                               role="button"
                               tabIndex={0}
-                              onClick={() => selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { type: "streaming_assistant", content: streamingText } })}
+                              onClick={() => selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { responseId: activeAgent.currentResponseId, type: "streaming_assistant", content: streamingText } })}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
                                   event.preventDefault();
-                                  selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { type: "streaming_assistant", content: streamingText } });
+                                  selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { responseId: activeAgent.currentResponseId, type: "streaming_assistant", content: streamingText } });
                                 }
                               }}
                             >
@@ -4207,16 +3391,21 @@ export function AppShell() {
                         <X size={15} />
                       </button>
                     </header>
+                    {selectedTrajectoryEntry && (
+                      <TrajectoryUsage data={selectedTrajectoryEntry.data} traces={activeAgent.executionTraces} currentModel={activeModelName} />
+                    )}
                     <div className="trajectory-detail-tabs" role="tablist" aria-label="轨迹详情显示方式">
                       <button type="button" role="tab" aria-selected={trajectoryDetailView === "execution"} className={trajectoryDetailView === "execution" ? "trajectory-detail-tab-active" : ""} onClick={() => setTrajectoryDetailView("execution")}>执行信息</button>
                       <button type="button" role="tab" aria-selected={trajectoryDetailView === "json"} className={trajectoryDetailView === "json" ? "trajectory-detail-tab-active" : ""} onClick={() => setTrajectoryDetailView("json")}>完整信息</button>
                     </div>
                     <div className="trajectory-detail-body">
-                      {selectedTrajectoryEntry && trajectoryDetailView === "execution" ? (
+                      {selectedTrajectoryEntry?.id.startsWith("context-personal-") && trajectoryDetailView === "execution" ? (
+                        <pre className="trajectory-detail-text">{(selectedTrajectoryEntry.data as { content: string }).content}</pre>
+                      ) : selectedTrajectoryEntry && trajectoryDetailView === "execution" ? (
                         (selectedTrajectoryEntry.data as { role?: string } | undefined)?.role === "memory" ? (
                           <TrajectoryMemoryRetrievalDetails entry={selectedTrajectoryEntry} />
                         ) : (
-                          <TrajectoryExecutionDetails entry={selectedTrajectoryEntry} modelName={activeModelName} traces={activeAgent.executionTraces} />
+                          <TrajectoryExecutionDetails entry={selectedTrajectoryEntry} traces={activeAgent.executionTraces} />
                         )
                       ) : (
                         selectedTrajectoryEntry ? <TrajectoryFullDetails entry={selectedTrajectoryEntry} /> : null
@@ -4225,70 +3414,10 @@ export function AppShell() {
                   </aside>
               </div>
             ) : !hasMessages ? (
-              /* Empty state — tagline */
-              <div
-                className="empty-state-hero text-center max-w-6xl w-full animate-fade-in-up"
-                style={{ marginTop: "4vh" }}
-              >
-                {/* Tagline */}
-                <h2
-                  className={`hero-title ${agentsLoaded ? "hero-title-ready" : "hero-title-loading"}`}
-                  style={{
-                    fontSize: "clamp(32px, 3.8vw, 62px)",
-                    fontWeight: 720,
-                    letterSpacing: "-0.035em",
-                    lineHeight: 1.06,
-                  }}
-                >
-                  <span className="hero-title-prefix">
-                    Ship faster with Nova{agentsLoaded ? " in" : ""}
-                  </span>
-                  {agentsLoaded && (
-                    <>
-                      <span
-                        className="hero-project-name"
-                        title={inputProjectName}
-                        style={{
-                          position: "relative",
-                        }}
-                      >
-                        <span
-                          className="hero-project-name-text"
-                          style={{
-                            background: "linear-gradient(135deg, var(--color-accent-end), var(--color-accent-start), #60a5fa)",
-                            WebkitBackgroundClip: "text",
-                            WebkitTextFillColor: "transparent",
-                            textShadow: "0 0 40px var(--accent-shadow)",
-                          }}
-                        >
-                          {inputProjectName}
-                        </span>
-                        <span
-                          style={{
-                            position: "absolute",
-                            bottom: -2,
-                            left: 0,
-                            right: 0,
-                            height: 2,
-                            background: "linear-gradient(90deg, var(--color-accent-start), #60a5fa)",
-                            borderRadius: 1,
-                          }}
-                        />
-                      </span>
-                      <span>.</span>
-                    </>
-                  )}
+              <div className="empty-state-hero text-center max-w-6xl w-full animate-fade-in-up">
+                <h2 className={`hero-title ${agentsLoaded ? "hero-title-ready" : "hero-title-loading"}`}>
+                  和 Nova 对话
                 </h2>
-                <p
-                  className="hero-tagline"
-                  style={{
-                    marginTop: 22,
-                    fontSize: "clamp(15px, 1.15vw, 18px)",
-                    letterSpacing: "0.01em",
-                  }}
-                >
-                  From idea to code, from concept to creation.
-                </p>
               </div>
             ) : (
               /* Messages view */
@@ -4297,6 +3426,11 @@ export function AppShell() {
                 className="conversation-thread w-full pt-6"
                 style={{ paddingBottom: 48 }}
               >
+                {activeAgent?.historyBefore && (
+                  <button type="button" onClick={() => void loadOlder()} className="personal-history-more">
+                    {historyError ? "加载失败，点击重试" : "查看更早的消息"}
+                  </button>
+                )}
                 {activeAgent && activeAgent.messages.length === 0 && (
                   <div
                     style={{
@@ -4313,16 +3447,12 @@ export function AppShell() {
                   <ChatHistory
                     key={activeAgent.id}
                     messages={chatMessages}
-                    liveTools={activeAgent.activeToolCalls}
-                    liveThinking={activeAgent.streamingThinking}
-                    analyzing={activeAgent.status === "streaming" && !streamingText}
                     agentSenderLabels={agentSenderLabels}
                     avatarId={activeAgent.avatarId}
                     actionableAssistantMessageIds={actionableAssistantMessageIds}
                     turnFileChangesByAssistantId={turnFileChangesByAssistantId}
                     onFeedback={handleMessageFeedback}
-                    onFork={handleForkMessage}
-                    onOpenAgent={handleOpenAgentConversation}
+                    onOpenAgent={handleSelectAgent}
                     onRevertFileChange={handleRevertFileChange}
                     onReviewFileChange={handleReviewFileChange}
                   />
@@ -4336,7 +3466,7 @@ export function AppShell() {
             )}
           </div>
 
-          {!settingsOpen && conversationView === "chat" && !showAgentWorkbench && showConversationMinimap && (
+          {chatOpen && conversationView === "chat" && !showAgentWorkbench && showConversationMinimap && (
             <nav
               className="conversation-minimap"
               aria-label="Conversation navigation"
@@ -4372,7 +3502,7 @@ export function AppShell() {
             ref={conversationInputRef}
             className="conversation-input-area"
             style={{
-              display: !settingsOpen && conversationView === "chat" ? "flex" : "none",
+              display: chatOpen && conversationView === "chat" ? "flex" : "none",
             }}
           >
             <div
@@ -4389,7 +3519,6 @@ export function AppShell() {
                   <ArrowDown size={18} />
                 </button>
               )}
-              {activeAgent && <SessionStats agent={activeAgent} />}
               {activeDelegatedAgents.length > 0 && (
                 <div className="delegated-task-status" role="status" aria-live="polite">
                   <LoaderCircle className="delegated-task-status-icon" size={15} />
@@ -4416,7 +3545,7 @@ export function AppShell() {
               <div
                 className={`nova-input${isDragOver ? " nova-input-dragover" : ""}`}
               >
-                <img className="nova-input-lulu" src="/images/composer-lulu.webp" alt="" draggable={false} />
+                <PixelWaveEffect active={isSending || activeAgent?.status === "streaming"} />
                 {/* Attachment previews */}
                 {pendingAttachments.length > 0 && (() => {
                   const MAX_VISIBLE = 6; // ~2 rows of 3
@@ -4502,153 +3631,151 @@ export function AppShell() {
                     onSelect={selectSlashCommand}
                   />
                 )}
-                <textarea
-                  ref={textareaRef}
-                  className="nova-input-textarea"
-                  value={input}
-                  onChange={(e) => {
-                    setInput(e.target.value);
-                    setHistoryIndex(-1);
-                    setCursorPosition(e.currentTarget.selectionStart);
-                    setSlashCommandMenuDismissed(false);
-                    setFileMentionMenuDismissed(false);
-                    setSelectedSlashCommandIndex(0);
-                    setSelectedProjectFileIndex(0);
-                  }}
-                  onSelect={(e) => setCursorPosition(e.currentTarget.selectionStart)}
-                  onPaste={handlePaste}
-                  onKeyDown={(e) => {
-                    if (
-                      isComposingRef.current ||
-                      e.nativeEvent.isComposing ||
-                      e.nativeEvent.keyCode === 229
-                    ) {
-                      return;
-                    }
-                    if (slashCommands.length > 0) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setSelectedSlashCommandIndex((index) => (index + 1) % slashCommands.length);
-                        return;
-                      }
-                      if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        setSelectedSlashCommandIndex(
-                          (index) => (index - 1 + slashCommands.length) % slashCommands.length,
-                        );
-                        return;
-                      }
-                      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                        e.preventDefault();
-                        selectSlashCommand(
-                          slashCommands[Math.min(selectedSlashCommandIndex, slashCommands.length - 1)],
-                        );
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        setSlashCommandMenuDismissed(true);
-                        return;
-                      }
-                    }
-                    if (fileMention && projectFiles.length > 0) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setSelectedProjectFileIndex((index) => (index + 1) % projectFiles.length);
-                        return;
-                      }
-                      if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        setSelectedProjectFileIndex(
-                          (index) => (index - 1 + projectFiles.length) % projectFiles.length,
-                        );
-                        return;
-                      }
-                      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                        e.preventDefault();
-                        selectProjectFile(
-                          projectFiles[Math.min(selectedProjectFileIndex, projectFiles.length - 1)],
-                        );
-                        return;
-                      }
-                    }
-                    if (fileMention && e.key === "Escape") {
-                      setFileMentionMenuDismissed(true);
-                      return;
-                    }
-                    if (userHistory.length > 0) {
-                      if (e.key === "ArrowUp") {
-                        const textarea = textareaRef.current;
-                        if (textarea) {
-                          const cursorPos = textarea.selectionStart;
-                          const textBeforeCursor = input.substring(0, cursorPos);
-                          const isFirstLine = !textBeforeCursor.includes("\n");
-                          if (isFirstLine) {
+                <div className="nova-input-row">
+                  <button
+                    type="button"
+                    className="input-attach-button"
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="添加附件"
+                  >
+                    <Paperclip size={15} />
+                  </button>
+                  <div className="nova-input-field">
+                    <textarea
+                      ref={textareaRef}
+                      className="nova-input-textarea"
+                      value={input}
+                      onChange={(e) => {
+                        setInput(e.target.value);
+                        setHistoryIndex(-1);
+                        setCursorPosition(e.currentTarget.selectionStart);
+                        setSlashCommandMenuDismissed(false);
+                        setFileMentionMenuDismissed(false);
+                        setSelectedSlashCommandIndex(0);
+                        setSelectedProjectFileIndex(0);
+                      }}
+                      onSelect={(e) => setCursorPosition(e.currentTarget.selectionStart)}
+                      onPaste={handlePaste}
+                      onKeyDown={(e) => {
+                        if (
+                          isComposingRef.current ||
+                          e.nativeEvent.isComposing ||
+                          e.nativeEvent.keyCode === 229
+                        ) {
+                          return;
+                        }
+                        if (slashCommands.length > 0) {
+                          if (e.key === "ArrowDown") {
                             e.preventDefault();
-                            if (historyIndex === -1) {
-                              setSavedInput(input);
-                            }
-                            const newIndex = Math.min(historyIndex + 1, userHistory.length - 1);
-                            setHistoryIndex(newIndex);
-                            setInput(userHistory[newIndex]);
-                            setTimeout(() => {
-                              if (textareaRef.current) {
-                                textareaRef.current.selectionStart = textareaRef.current.value.length;
-                                textareaRef.current.selectionEnd = textareaRef.current.value.length;
-                              }
-                            }, 0);
+                            setSelectedSlashCommandIndex((index) => (index + 1) % slashCommands.length);
+                            return;
+                          }
+                          if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setSelectedSlashCommandIndex(
+                              (index) => (index - 1 + slashCommands.length) % slashCommands.length,
+                            );
+                            return;
+                          }
+                          if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                            e.preventDefault();
+                            selectSlashCommand(
+                              slashCommands[Math.min(selectedSlashCommandIndex, slashCommands.length - 1)],
+                            );
+                            return;
+                          }
+                          if (e.key === "Escape") {
+                            setSlashCommandMenuDismissed(true);
                             return;
                           }
                         }
-                      }
-                      if (e.key === "ArrowDown") {
-                        if (historyIndex >= 0) {
-                          e.preventDefault();
-                          const newIndex = historyIndex - 1;
-                          setHistoryIndex(newIndex);
-                          if (newIndex === -1) {
-                            setInput(savedInput);
-                          } else {
-                            setInput(userHistory[newIndex]);
+                        if (fileMention && projectFiles.length > 0) {
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setSelectedProjectFileIndex((index) => (index + 1) % projectFiles.length);
+                            return;
                           }
-                          setTimeout(() => {
-                            if (textareaRef.current) {
-                              textareaRef.current.selectionStart = textareaRef.current.value.length;
-                              textareaRef.current.selectionEnd = textareaRef.current.value.length;
-                            }
-                          }, 0);
+                          if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setSelectedProjectFileIndex(
+                              (index) => (index - 1 + projectFiles.length) % projectFiles.length,
+                            );
+                            return;
+                          }
+                          if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                            e.preventDefault();
+                            selectProjectFile(
+                              projectFiles[Math.min(selectedProjectFileIndex, projectFiles.length - 1)],
+                            );
+                            return;
+                          }
+                        }
+                        if (fileMention && e.key === "Escape") {
+                          setFileMentionMenuDismissed(true);
                           return;
                         }
-                      }
-                    }
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSubmit();
-                    }
-                  }}
-                  onCompositionStart={() => {
-                    isComposingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    isComposingRef.current = false;
-                  }}
-                  placeholder="Ask Nova anything..."
-                  rows={1}
-                />
-                <div ref={textareaMeasureRef} className="nova-input-textarea-measure" aria-hidden="true">
-                  {input || "\u200b"}{"\u200b"}
-                </div>
-
-                {/* Bottom toolbar */}
-                <div className="nova-input-toolbar">
-                  <div className="nova-input-toolbar-left">
-                    <button
-                      type="button"
-                      className="input-attach-button"
-                      onClick={() => fileInputRef.current?.click()}
-                      aria-label="添加附件"
-                    >
-                      <Paperclip size={15} />
-                    </button>
+                        if (userHistory.length > 0) {
+                          if (e.key === "ArrowUp") {
+                            const textarea = textareaRef.current;
+                            if (textarea) {
+                              const cursorPos = textarea.selectionStart;
+                              const textBeforeCursor = input.substring(0, cursorPos);
+                              const isFirstLine = !textBeforeCursor.includes("\n");
+                              if (isFirstLine) {
+                                e.preventDefault();
+                                if (historyIndex === -1) {
+                                  setSavedInput(input);
+                                }
+                                const newIndex = Math.min(historyIndex + 1, userHistory.length - 1);
+                                setHistoryIndex(newIndex);
+                                setInput(userHistory[newIndex]);
+                                setTimeout(() => {
+                                  if (textareaRef.current) {
+                                    textareaRef.current.selectionStart = textareaRef.current.value.length;
+                                    textareaRef.current.selectionEnd = textareaRef.current.value.length;
+                                  }
+                                }, 0);
+                                return;
+                              }
+                            }
+                          }
+                          if (e.key === "ArrowDown") {
+                            if (historyIndex >= 0) {
+                              e.preventDefault();
+                              const newIndex = historyIndex - 1;
+                              setHistoryIndex(newIndex);
+                              if (newIndex === -1) {
+                                setInput(savedInput);
+                              } else {
+                                setInput(userHistory[newIndex]);
+                              }
+                              setTimeout(() => {
+                                if (textareaRef.current) {
+                                  textareaRef.current.selectionStart = textareaRef.current.value.length;
+                                  textareaRef.current.selectionEnd = textareaRef.current.value.length;
+                                }
+                              }, 0);
+                              return;
+                            }
+                          }
+                        }
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSubmit();
+                        }
+                      }}
+                      onCompositionStart={() => {
+                        isComposingRef.current = true;
+                      }}
+                      onCompositionEnd={() => {
+                        isComposingRef.current = false;
+                      }}
+                      placeholder="Ask Nova anything..."
+                      rows={1}
+                    />
+                    <div ref={textareaMeasureRef} className="nova-input-textarea-measure" aria-hidden="true">
+                      {input || "\u200b"}{"\u200b"}
+                    </div>
                   </div>
                   <input
                     ref={fileInputRef}
@@ -4664,206 +3791,8 @@ export function AppShell() {
                       e.target.value = "";
                     }}
                   />
-                  <div className="nova-input-toolbar-right">
-                    {/* Model selector - show on homepage (no active agent) or when models are loaded */}
-                    {(availableModels.length > 0 || !activeId) && (
-                      <div className="input-pill-slot">
-                        <button
-                          ref={modelTriggerRef}
-                          type="button"
-                          className={`input-toolbar-control input-pill composer-picker-trigger model-picker-trigger input-model-primary ${modelPickerOpen ? "model-picker-trigger-open" : ""}`}
-                          onClick={() => setModelPickerOpen((open) => !open)}
-                          aria-haspopup="listbox"
-                          aria-expanded={modelPickerOpen}
-                        >
-                          <ProviderLogoMark provider={activeModelProvider} size={15} />
-                          <span className="input-pill-label">
-                            {activeModelName}
-                          </span>
-                          <ChevronDown size={12} className="input-pill-chevron" />
-                        </button>
-                        {modelPickerPresence.rendered && (
-                          <div
-                            ref={modelPickerRef}
-                            className={`model-picker-popover composer-picker-popover nova-surface-elevated${modelPickerPresence.visible ? " composer-menu-visible" : ""}${modelPickerOpen ? "" : " composer-menu-closing"}`}
-                            role="listbox"
-                            onKeyDown={handleComposerMenuKeyDown}
-                            inert={!modelPickerOpen}
-                            aria-hidden={!modelPickerOpen}
-                          >
-                            <div className="composer-picker-heading">选择模型</div>
-                            {availableModels.map((m) => {
-                              const isActive = activeModelId === m.id && activeModelProvider === m.provider;
-                              return (
-                                <button
-                                  key={`${m.provider}:${m.id}`}
-                                  type="button"
-                                  className={`model-picker-option model-picker-option-row composer-picker-option ${isActive ? "model-picker-option-active" : ""}${m.authConfigured ? "" : " model-picker-option-dimmed"}`}
-                                  title={m.authConfigured ? undefined : "该 Provider 未配置 API Key"}
-                                  onClick={() => {
-                                    if (activeAgent) {
-                                      setModel(activeAgent.id, m.provider, m.id);
-                                      updateAgent(activeAgent.id, { model: m.id, modelMeta: { id: m.id, provider: m.provider, name: m.name, contextWindow: m.contextWindow, maxTokens: m.maxTokens, reasoning: m.reasoning, images: m.images } });
-                                    } else {
-                                      // On homepage, save as default model for new agents
-                                      setDefaultModel(m.id);
-                                      setDefaultProvider(m.provider);
-                                    }
-                                    setModelPickerOpen(false);
-                                    modelTriggerRef.current?.focus();
-                                  }}
-                                >
-                                  <span className="model-picker-option-main">
-                                    <ProviderLogoMark provider={m.provider} />
-                                    <span className="model-picker-option-name">{m.name}</span>
-                                  </span>
-                                  <span className="model-picker-context">
-                                    {m.contextWindow >= 1000000 ? `${(m.contextWindow / 1000000).toFixed(0)}M` : `${(m.contextWindow / 1000).toFixed(0)}K`}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {/* Homepage selection configures the next session; an active agent updates its live policy. */}
-                    <div className="input-pill-slot">
-                      <button
-                        ref={permissionTriggerRef}
-                        type="button"
-                        className={`input-toolbar-control input-pill composer-picker-trigger model-picker-trigger ${permissionPickerOpen ? "model-picker-trigger-open" : ""}`}
-                        onClick={() => setPermissionPickerOpen((open) => !open)}
-                        title={activeAgent ? "工具权限模式" : "设置新会话的工具权限模式"}
-                        aria-haspopup="listbox"
-                        aria-expanded={permissionPickerOpen}
-                      >
-                        <svg className="input-pill-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="11" width="18" height="11" rx="2" />
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                        </svg>
-                        {/* Every label in TOOL_PERMISSION_MODES is four characters wide, so a
-                            shrink-to-fit chip keeps a constant size across modes and never shoves
-                            the model picker sideways. */}
-                        <span className="input-pill-label">
-                          {TOOL_PERMISSION_MODES.find((m) => m.value === selectedToolPermissionMode)?.label ?? selectedToolPermissionMode}
-                        </span>
-                        <ChevronDown size={12} className="input-pill-chevron" />
-                      </button>
-                      {permissionPickerPresence.rendered && (
-                        <div
-                          ref={permissionPickerRef}
-                          className={`model-picker-popover model-picker-popover-sm composer-picker-popover nova-surface-elevated${permissionPickerPresence.visible ? " composer-menu-visible" : ""}${permissionPickerOpen ? "" : " composer-menu-closing"}`}
-                          role="listbox"
-                          onKeyDown={handleComposerMenuKeyDown}
-                          inert={!permissionPickerOpen}
-                          aria-hidden={!permissionPickerOpen}
-                        >
-                          <div className="model-picker-provider composer-picker-heading">
-                            {activeAgent ? "工具权限模式" : "新会话权限模式"}
-                          </div>
-                          {TOOL_PERMISSION_MODES.map((mode) => {
-                            const isActive = selectedToolPermissionMode === mode.value;
-                            return (
-                              <button
-                                key={mode.value}
-                                type="button"
-                                className={`model-picker-option model-picker-option-stack composer-picker-option ${isActive ? "model-picker-option-active" : ""}`}
-                                onClick={() => {
-                                  if (activeAgent) {
-                                    void setToolPermissionMode(activeAgent.id, mode.value);
-                                    updateAgent(activeAgent.id, { toolPermissionMode: mode.value });
-                                  } else {
-                                    setDefaultToolPermissionMode(mode.value);
-                                  }
-                                  setPermissionPickerOpen(false);
-                                  permissionTriggerRef.current?.focus();
-                                }}
-                              >
-                                <span>{mode.label}</span>
-                                <span className="model-picker-option-desc">{mode.description}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                    <div className="input-pill-slot input-pill-slot-project">
-                      <button
-                        ref={projectTriggerRef}
-                        type="button"
-                        className={`input-toolbar-control input-pill composer-picker-trigger project-picker-trigger ${projectPickerOpen ? "project-picker-trigger-open" : ""}`}
-                        onClick={() => setProjectPickerOpen((open) => !open)}
-                        title="切换项目"
-                        aria-haspopup="listbox"
-                        aria-expanded={projectPickerOpen}
-                      >
-                        <FolderOpen size={13} className="input-pill-icon" />
-                        <span className="input-pill-label">
-                          {inputProjectName}
-                        </span>
-                        <ChevronDown size={12} className="input-pill-chevron" />
-                      </button>
-                      {projectPickerPresence.rendered && (
-                        <div
-                          ref={projectPickerRef}
-                          className={`project-picker-popover composer-picker-popover nova-surface-elevated${projectPickerPresence.visible ? " composer-menu-visible" : ""}${projectPickerOpen ? "" : " composer-menu-closing"}`}
-                          onKeyDown={handleComposerMenuKeyDown}
-                          inert={!projectPickerOpen}
-                          aria-hidden={!projectPickerOpen}
-                        >
-                          <div className="project-picker-title composer-picker-heading">
-                            选择项目
-                          </div>
-                          <div className="project-picker-list">
-                            {availableProjectCwds.map((cwd) => {
-                              const selected = cwd === inputProjectCwd;
-                              return (
-                                <button
-                                  key={cwd}
-                                  type="button"
-                                  onClick={() => {
-                                    setPendingProjectCwd(cwd);
-                                    setActiveAgent(null);
-                                    setProjectPickerOpen(false);
-                                    projectTriggerRef.current?.focus();
-                                  }}
-                                  title={cwd}
-                                  className={`project-picker-option composer-picker-option ${selected ? "project-picker-option-selected" : ""}`}
-                                >
-                                  <FolderOpen size={12} style={{ flexShrink: 0 }} />
-                                  <span className="project-picker-option-name">
-                                    {projectNames[cwd] ?? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const selected = await open({
-                                directory: true,
-                                multiple: false,
-                                title: "选择项目文件夹",
-                              });
-                              if (selected) {
-                                setPendingProjectCwd(selected);
-                                setActiveAgent(null);
-                                setProjectPickerOpen(false);
-                              }
-                              projectTriggerRef.current?.focus();
-                            }}
-                            className="project-picker-option project-picker-option-create composer-picker-option"
-                          >
-                            <Plus size={12} style={{ flexShrink: 0 }} />
-                            <span>创建新项目</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {/* Abort button (visible during streaming) */}
-                    {activeAgent?.status === "streaming" ? (
+                  <div className="nova-input-actions">
+                    {activeAgent?.status === "streaming" && (
                       <button
                         type="button"
                         className="input-action-button input-abort-button"
@@ -4872,13 +3801,14 @@ export function AppShell() {
                       >
                         <Square size={13} />
                       </button>
-                    ) : (
+                    )}
+                    {(activeAgent?.status !== "streaming" || input.trim() || isSending) && (
                       <button
                         type="button"
                         className="input-action-button input-send-button"
                         onClick={handleSubmit}
                         disabled={!input.trim() || isSending}
-                        aria-label="发送消息"
+                        aria-label={activeAgent?.status === "streaming" ? "发送插话" : "发送消息"}
                       >
                         {isSending ? (
                           <LoaderCircle size={16} className="tool-spin" />
@@ -4894,8 +3824,8 @@ export function AppShell() {
             </div>
           </div>
             </div>
-            {!settingsOpen && conversationView === "chat" && showAgentWorkbench && (
-              <div className="agent-workbench-triggers" aria-label="会话工具">
+            {chatOpen && conversationView === "chat" && showAgentWorkbench && (
+              <div className="agent-workbench-triggers" aria-label="对话工具">
                 <button
                   type="button"
                   className={`agent-workbench-trigger ${agentWorkbenchOpen && agentWorkbenchMode === "review" ? "agent-workbench-trigger-active" : ""}`}
@@ -4908,22 +3838,14 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  className={`agent-workbench-trigger ${agentWorkbenchOpen && agentWorkbenchMode === "temporary" ? "agent-workbench-trigger-active" : ""}`}
-                  onClick={() => { setAgentWorkbenchMode("temporary"); setAgentWorkbenchOpen((open) => agentWorkbenchMode === "temporary" ? !open : true); }}
-                  aria-label="临时提问"
-                >
-                  <MessageCircle size={17} />
-                  <span className="agent-workbench-trigger-tip">临时提问</span>
-                </button>
-                <button
-                  type="button"
                   className={`agent-workbench-trigger agent-workbench-agent-trigger ${activeDelegatedAgents.length > 0 ? "agent-workbench-trigger-running" : ""} ${agentWorkbenchOpen && agentWorkbenchMode === "agents" ? "agent-workbench-trigger-active" : ""}`}
                   onClick={() => { setAgentWorkbenchMode("agents"); setAgentWorkbenchOpen((open) => agentWorkbenchMode === "agents" ? !open : true); }}
-                  aria-label={`子 Agent，${currentSubAgents.length} 个，${activeDelegatedAgents.length} 个进行中`}
+                  aria-label={`工作者，${currentSubAgents.length} 个，${activeDelegatedAgents.length} 个进行中`}
+                  title="查看工作者会话"
                 >
                   <Bot size={17} />
                   {currentSubAgents.length > 0 && <span className="agent-workbench-trigger-count">{currentSubAgents.length}</span>}
-                  <span className="agent-workbench-trigger-tip">子 Agent · {activeDelegatedAgents.length} 进行中</span>
+                  <span className="agent-workbench-trigger-tip">工作者 · {activeDelegatedAgents.length} 进行中</span>
                 </button>
                 {activeAgent?.worktree && (
                   <button
@@ -4938,7 +3860,7 @@ export function AppShell() {
                 )}
               </div>
             )}
-            {!settingsOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen && (
+            {chatOpen && conversationView === "chat" && showAgentWorkbench && agentWorkbenchOpen && (
               <>
                 <div
                   className="conversation-dock-resize"
@@ -4969,8 +3891,6 @@ export function AppShell() {
                     />
                   ) : (
                     <BatchTaskPanel
-                      sessionId={activeAgent?.id.replace(/^agent-/, "") ?? "unknown"}
-                      onTemporaryAsk={handleTemporaryAsk}
                       onCollapse={() => setAgentWorkbenchOpen(false)}
                       mode={agentWorkbenchMode === "worktree" ? "review" : agentWorkbenchMode}
                       reviewFiles={cumulativeReviewFiles}
@@ -4995,105 +3915,53 @@ export function AppShell() {
         </main>
         </div>
       </div>
-      <NotificationToasts />
-      {editingProject && (
-        <div className="project-modal-backdrop" onMouseDown={() => setEditingProject(null)}>
-          <div className="project-modal" onMouseDown={(event) => event.stopPropagation()}>
+      <NotificationToasts onOpen={(id) => {
+        if (id === PERSONAL_AGENT_ID) navigate("chat");
+        else handleSelectAgent(id);
+      }} />
+      {selectedTask && (
+        <div className="project-modal-backdrop" onMouseDown={() => setSelectedTaskId(null)}>
+          <section className="project-modal personal-task-detail" role="dialog" aria-modal="true" aria-label="后台任务" onMouseDown={(event) => event.stopPropagation()}>
             <div className="project-modal-header">
-              <div>
-                <h3>Edit project</h3>
-                <p>{editingProject.cwd}</p>
-              </div>
-              <button onClick={() => setEditingProject(null)} title="Close">
-                <X size={16} />
-              </button>
+              <div><h3>后台任务</h3><p>{TASK_STATUS_LABELS[selectedTask.status]}</p></div>
+              <button type="button" autoFocus onClick={() => setSelectedTaskId(null)} aria-label="关闭"><X size={16} /></button>
             </div>
-            <label className="project-modal-field">
-              <span>Project name</span>
-              <input
-                autoFocus
-                value={editingProject.name}
-                onChange={(event) =>
-                  setEditingProject({ ...editingProject, name: event.target.value })
-                }
-              />
-            </label>
-            <div className="project-modal-actions">
-              <button
-                className="project-open-button"
-                onClick={() => void openPath(editingProject.cwd)}
-              >
-                <ExternalLink size={14} />
-                Open folder
+            <Markdown content={selectedTask.finalText || selectedTask.summary || selectedTask.error || taskRequestText(selectedTask.delegatedTask)} />
+            {selectedTask.changedFiles?.length ? <p>变更文件 {selectedTask.changedFiles.join("、")}</p> : null}
+            {selectedTask.verification?.map((check) => <p key={check}>{check}</p>)}
+            {selectedTask.remainingRisks?.map((risk) => <p key={risk}>{risk}</p>)}
+            {selectedTask.status !== "completed" && (
+              <button type="button" className="project-open-button" disabled={taskActionBusy} onClick={async () => {
+                setTaskActionBusy(true);
+                try {
+                  if (selectedTask.status === "queued" || selectedTask.status === "running") await cancelTask(selectedTask.taskId);
+                  else await retryTask(selectedTask.taskId);
+                  await refreshAgentTasks();
+                } catch (cause) { setError(String(cause)); }
+                finally { setTaskActionBusy(false); }
+              }}>
+                {selectedTask.status === "queued" || selectedTask.status === "running" ? "取消任务" : "重试任务"}
               </button>
-              <button
-                className="project-save-button"
-                disabled={!editingProject.name.trim()}
-                onClick={() => {
-                  const next = {
-                    ...projectNames,
-                    [editingProject.cwd]: editingProject.name.trim(),
-                  };
-                  localStorage.setItem(PROJECT_NAMES_KEY, JSON.stringify(next));
-                  setProjectNames(next);
-                  setEditingProject(null);
-                }}
-              >
-                Save
-              </button>
-            </div>
-          </div>
+            )}
+          </section>
         </div>
       )}
-      {editingAgent && (
-        <div className="project-modal-backdrop" onMouseDown={() => setEditingAgent(null)}>
-          <div className="project-modal" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="project-modal-header">
-              <div>
-                <h3>Edit agent</h3>
-                <p>{editingAgent.id}</p>
-              </div>
-              <button onClick={() => setEditingAgent(null)} title="Close">
-                <X size={16} />
-              </button>
-            </div>
-            <label className="project-modal-field">
-              <span>Agent name</span>
-              <input
-                autoFocus
-                value={editingAgent.name}
-                onChange={(event) =>
-                  setEditingAgent({ ...editingAgent, name: event.target.value })
-                }
-              />
-            </label>
-            <div className="project-modal-actions project-modal-actions-end">
-              <button
-                className="project-save-button"
-                disabled={!editingAgent.name.trim()}
-                onClick={() => {
-                  const next = {
-                    ...agentNames,
-                    [editingAgent.id]: editingAgent.name.trim(),
-                  };
-                  localStorage.setItem(AGENT_NAMES_KEY, JSON.stringify(next));
-                  setAgentNames(next);
-                  setEditingAgent(null);
-                }}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
+      {readingTask && (
+        <WorkerSessionDialog
+          key={`${readingTask.id}:${workerSessionView}`}
+          agent={readingTask}
+          initialView={workerSessionView}
+          onClose={() => setTaskDetailId(null)}
+          onLoadTraces={handleLoadWorkerTraces}
+        />
       )}
-      {activeAgent?.pendingPermission && (
+      {permissionAgent?.pendingPermission && (
         <div className="project-modal-backdrop">
           <div className="project-modal" onMouseDown={(event) => event.stopPropagation()}>
             <div className="project-modal-header">
               <div>
-                <h3>允许执行工具？</h3>
-                <p style={{ fontFamily: "monospace", fontSize: 13 }}>{activeAgent.pendingPermission.toolName}</p>
+                <h3>{permissionAgent.id === PERSONAL_AGENT_ID ? "允许 Nova 执行工具？" : "允许后台任务执行工具？"}</h3>
+                <p style={{ fontFamily: "monospace", fontSize: 13 }}>{permissionAgent.pendingPermission.toolName}</p>
               </div>
             </div>
             <div
@@ -5111,14 +3979,14 @@ export function AppShell() {
                 fontFamily: "monospace",
               }}
             >
-              {safePermissionArgsText(activeAgent.pendingPermission.args)}
+              {safePermissionArgsText(permissionAgent.pendingPermission.args)}
             </div>
             <div className="project-modal-actions">
               <button
                 className="project-open-button"
                 onClick={() => {
-                  void respondToolPermission(activeAgent.id, activeAgent.pendingPermission!.toolCallId, false);
-                  updateAgent(activeAgent.id, { pendingPermission: null });
+                  void respondToolPermission(permissionAgent.id, permissionAgent.pendingPermission!.toolCallId, false);
+                  updateAgent(permissionAgent.id, { pendingPermission: null });
                 }}
               >
                 拒绝 (Esc)
@@ -5126,53 +3994,11 @@ export function AppShell() {
               <button
                 className="agent-hide-confirm"
                 onClick={() => {
-                  void respondToolPermission(activeAgent.id, activeAgent.pendingPermission!.toolCallId, true);
-                  updateAgent(activeAgent.id, { pendingPermission: null });
+                  void respondToolPermission(permissionAgent.id, permissionAgent.pendingPermission!.toolCallId, true);
+                  updateAgent(permissionAgent.id, { pendingPermission: null });
                 }}
               >
                 允许 (Enter)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {hidingAgent && (
-        <div className="project-modal-backdrop" onMouseDown={() => setHidingAgent(null)}>
-          <div className="project-modal" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="project-modal-header">
-              <div>
-                <h3>Hide agent?</h3>
-                <p>{agentDisplayName(hidingAgent, agentNames)}</p>
-              </div>
-              <button onClick={() => setHidingAgent(null)} title="Close">
-                <X size={16} />
-              </button>
-            </div>
-            <p className="project-modal-description">
-              This only removes the conversation from the project sidebar. The Agent session and its history will not be deleted.
-            </p>
-            <div className="project-modal-actions">
-              <button className="project-open-button" onClick={() => setHidingAgent(null)}>
-                Cancel
-              </button>
-              <button
-                className="agent-hide-confirm"
-                onClick={() => {
-                  const next = new Set(hiddenAgentIds).add(hidingAgent.id);
-                  localStorage.setItem(HIDDEN_AGENTS_KEY, JSON.stringify(Array.from(next)));
-                  setHiddenAgentIds(next);
-                  let selectedId = activeId;
-                  while (selectedId) {
-                    if (selectedId === hidingAgent.id) {
-                      setActiveAgent(null);
-                      break;
-                    }
-                    selectedId = agentsById.get(selectedId)?.parentAgentId ?? null;
-                  }
-                  setHidingAgent(null);
-                }}
-              >
-                Hide agent
               </button>
             </div>
           </div>

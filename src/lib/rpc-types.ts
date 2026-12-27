@@ -153,6 +153,8 @@ export type AgentMessage =
       previousMode: ToolPermissionMode;
     }
   | { type: "agent_settled" }
+  | { type: "personal_attention"; content: string }
+  | { type: "personal_reflection_task" }
   | { type: "agent_name_update"; name: string }
   | { type: "agent_delegated_task"; sourceAgentId: string; task: string }
   | { type: "agent_task_result"; result: Record<string, unknown> }
@@ -303,6 +305,7 @@ export interface ContextSnapshotSkill {
 }
 
 export interface ContextSnapshot {
+  personalContext?: Array<{ kind: string; content: string }>;
   systemPrompt: string;
   tools: ContextSnapshotTool[];
   skills: ContextSnapshotSkill[];
@@ -404,6 +407,8 @@ export interface PersistedRpcContentBlock {
 }
 
 export interface PersistedRpcMessage {
+  model?: string;
+  usage?: import("./trajectory-usage").ResponseUsage;
   stopReason?: string;
   errorMessage?: string;
   entryId?: string;

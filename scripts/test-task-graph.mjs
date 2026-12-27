@@ -30,7 +30,7 @@ test("state is the stored status", () => {
   assert.equal(taskState(task("c", { status: "completed" })), "completed");
 });
 
-test("cards wrap two per row in list order", () => {
+test("cards stack in one column in list order", () => {
   const items = [
     task("five", { order: 5 }),
     task("six", { order: 6 }),
@@ -43,17 +43,19 @@ test("cards wrap two per row in list order", () => {
     graph.nodes.map((node) => node.todo.id),
     ["five", "six", "seven", "eight", "nine"],
   );
-  assert.equal(graph.nodes[0].y, graph.nodes[1].y);
-  assert.ok(graph.nodes[2].y > graph.nodes[0].y);
-  assert.ok(graph.nodes[4].y > graph.nodes[2].y);
-  assert.ok(graph.nodes[0].x < graph.nodes[1].x);
+  for (let index = 1; index < graph.nodes.length; index++) {
+    const previous = graph.nodes[index - 1];
+    const current = graph.nodes[index];
+    assert.equal(current.x, previous.x);
+    assert.ok(current.y >= previous.y + previous.height);
+  }
 });
 
 test("layout keeps every card inside the canvas and width never grows with task count", () => {
   const many = Array.from({ length: 21 }, (_, index) => task(String(index), { order: index }));
   const graph = layoutTopic(many);
   assert.equal(graph.nodes.length, 21);
-  assert.equal(graph.width, 524);
+  assert.equal(graph.width, layoutTopic(many.slice(0, 1)).width);
   for (const node of graph.nodes) {
     assert.ok(node.x >= 0 && node.x + 236 <= graph.width);
     assert.ok(node.y >= 0 && node.y + node.height <= graph.height);
@@ -99,7 +101,7 @@ test("completed tasks follow all open tasks and sort by deadline within their gr
 test("deadline colors use inclusive calendar-day boundaries and leave completed tasks neutral", () => {
   const now = new Date(2026, 8, 21, 23, 59);
   for (const [date, tone] of [
-    ["2026-09-20", "warning"], ["2026-09-21", "warning"],
+    ["2026-09-20", "overdue"], ["2026-09-21", "warning"],
     ["2026-09-25", "warning"], ["2026-09-26", "warning"],
     ["2026-10-01", "warning"], ["2026-10-02", "reminder"],
     ["2026-10-21", "reminder"], ["2026-10-22", "gentle"],

@@ -1,27 +1,26 @@
 import { memo } from "react";
 import { useNotificationStore, type AgentNotificationStatus } from "../../stores/notification-store";
-import { useAgentStore } from "../../stores/agent-store";
 
 const STATUS_LABELS: Record<AgentNotificationStatus, string> = {
   completed: "已完成",
   error: "失败",
   stopped: "已停止",
   orphaned: "已中断",
+  attention: "主动关注",
 };
 
 /**
  * Bottom-right toast stack for background agent results. Clicking a toast
- * activates the agent's conversation; toasts auto-dismiss after a few
+ * opens its result; toasts auto-dismiss after a few
  * seconds and never steal focus from the current conversation.
  */
-export const NotificationToasts = memo(function NotificationToasts() {
+export const NotificationToasts = memo(function NotificationToasts({ onOpen }: { onOpen: (agentId: string) => void }) {
   const notifications = useNotificationStore((s) => s.notifications);
   const dismiss = useNotificationStore((s) => s.dismiss);
-  const setActiveAgent = useAgentStore((s) => s.setActiveAgent);
   if (notifications.length === 0) return null;
 
   const activate = (id: string, agentId: string) => {
-    setActiveAgent(agentId);
+    onOpen(agentId);
     dismiss(id);
   };
 

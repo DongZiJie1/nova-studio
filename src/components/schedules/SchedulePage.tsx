@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
+  Inbox,
   ExternalLink,
   LoaderCircle,
   Play,
@@ -31,6 +32,7 @@ import { CreateScheduleModal } from "./CreateScheduleModal";
 import { ScheduleDetail } from "./ScheduleDetail";
 import "../todos/task-trees.css";
 import "./schedules.css";
+import { InboxPage } from "./InboxPage";
 
 interface SchedulePageProps {
   projects: Array<{ path: string; name: string }>;
@@ -43,6 +45,7 @@ export function SchedulePage({ projects, onOpenSession }: SchedulePageProps) {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [showInbox, setShowInbox] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ScheduledTask | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -107,6 +110,8 @@ export function SchedulePage({ projects, onOpenSession }: SchedulePageProps) {
     });
   }, [state.items, query]);
 
+  if (showInbox) return <InboxPage onBack={() => setShowInbox(false)} />;
+
   const enabledCount = state.items.filter((item) => item.enabled).length;
 
   return (
@@ -117,14 +122,19 @@ export function SchedulePage({ projects, onOpenSession }: SchedulePageProps) {
           <h1>
             定时任务 <small>{state.items.length}</small>
           </h1>
-          <p>到点自动 spawn Nova 执行；独立权限与运行状态，应用关闭期间暂停触发。</p>
+          <p>Studio 运行时按计划执行，结果由 Nova 统一整理。</p>
         </div>
-        {state.items.length > 0 ? (
-          <button className="todo-primary-button" disabled={busy || loading} onClick={() => setCreating(true)}>
-            <Plus size={16} />
-            新建定时任务
+        <div className="inbox-actions">
+          <button className="task-toolbar-button" onClick={() => setShowInbox(true)}>
+            <Inbox size={16} />主动消息中心
           </button>
-        ) : null}
+          {state.items.length > 0 ? (
+            <button className="todo-primary-button" disabled={busy || loading} onClick={() => setCreating(true)}>
+              <Plus size={16} />
+              新建定时任务
+            </button>
+          ) : null}
+        </div>
       </header>
 
       <div className="task-toolbar">

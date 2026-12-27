@@ -61,6 +61,8 @@ jobs:
           VER=$(npm view @dongzijie1/nova version 2>/dev/null || echo "unknown")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
+      - uses: astral-sh/setup-uv@v6
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         env:

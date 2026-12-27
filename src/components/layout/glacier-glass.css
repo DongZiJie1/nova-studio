@@ -22,7 +22,11 @@
 }
 
 :root .theme-switcher[data-active-theme]::before {
-  width: calc((100% - 16px) / 4);
+  width: calc((100% - 20px) / 5);
+}
+
+:root .theme-switcher[data-active-theme="pixel-night"]::before {
+  transform: translateX(calc(400% + 12px));
 }
 
 :root .theme-switcher[data-active-theme="glacier-glass"]::before {

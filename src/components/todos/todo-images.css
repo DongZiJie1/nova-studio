@@ -1,0 +1,47 @@
+.todo-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.todo-image-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--color-accent-start) 12%, transparent);
+  color: inherit;
+  cursor: pointer;
+}
+.todo-image-actions button:hover { background: color-mix(in srgb, var(--color-accent-start) 22%, transparent); }
+.todo-image-actions [role="alert"] { color: #df5454; }
+.md-body img.todo-inline-image {
+  max-width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+  border-radius: 8px;
+  vertical-align: middle;
+}
+.ProseMirror-selectednode .todo-inline-image { outline: 2px solid var(--color-accent-start); }
+.todo-image-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 10px;
+  min-width: 0;
+}
+.todo-image-strip > div { position: relative; flex: none; }
+.todo-image-strip img { width: 76px; height: 56px; object-fit: cover; border-radius: 7px; }
+.todo-image-strip button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 3px;
+  border-radius: 50%;
+  color: white;
+  background: #000a;
+  cursor: pointer;
+}

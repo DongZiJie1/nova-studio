@@ -32,7 +32,7 @@ export function matchingSlashCommands(input: string): SlashCommand[] {
 
   const query = match[1].toLowerCase();
   return BUILTIN_SLASH_COMMANDS
-    .filter((command) => command.name.includes(query))
+    .filter((command) => !["new", "name", "fork", "clone", "tree", "resume", "import"].includes(command.name) && command.name.includes(query))
     .sort((left, right) => {
       const leftStarts = left.name.startsWith(query);
       const rightStarts = right.name.startsWith(query);

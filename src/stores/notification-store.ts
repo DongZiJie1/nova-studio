@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type AgentNotificationStatus = "completed" | "error" | "stopped" | "orphaned";
+export type AgentNotificationStatus = "completed" | "error" | "stopped" | "orphaned" | "attention";
 
 export interface AgentNotification {
   id: string;

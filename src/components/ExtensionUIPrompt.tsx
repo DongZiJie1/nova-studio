@@ -5,6 +5,7 @@ import type {
   ExtensionUIRequest,
 } from "../lib/rpc-types";
 import { ArrowRight, Check, MessageCircleQuestion, PenLine, ShieldCheck, X } from "lucide-react";
+import { DeleteConfirmation } from "./todos/DeleteConfirmation";
 
 interface PendingDialog {
   agentId: string;
@@ -73,15 +74,26 @@ export function ExtensionUIPrompt({ onPendingAgentChange }: { onPendingAgentChan
   const title = request.title || "Nova";
   const message = request.message || "";
   const isToolPermission = request.method === "confirm" && title === "允许执行工具？";
-  const isDanger = request.variant === "danger";
 
   const respond = (
     resp: { value?: string; confirmed?: boolean; cancelled?: boolean },
   ) => {
     void sendExtensionUIResponse(agentId, { id: request.id, ...resp });
-    setQueue((q) => q.slice(1));
+    setQueue((q) => q.filter((item) => !(item.agentId === agentId && item.request.id === request.id)));
     setInputValue("");
   };
+
+  if (request.method === "confirm" && request.variant === "danger") {
+    return (
+      <DeleteConfirmation
+        key={request.id}
+        title={title}
+        description={message}
+        onCancel={() => respond({ cancelled: true })}
+        onConfirm={() => respond({ confirmed: true })}
+      />
+    );
+  }
 
   return (
     <div className="nova-question-overlay" onClick={() => respond({ cancelled: true })}>
@@ -121,7 +133,7 @@ export function ExtensionUIPrompt({ onPendingAgentChange }: { onPendingAgentChan
         {request.method === "confirm" && (
           <div className="nova-question-actions">
             <button type="button" className="nova-question-button-secondary" onClick={() => respond({ cancelled: true })}>{isToolPermission ? "拒绝" : "取消"}</button>
-            <button type="button" className={`nova-question-button-primary${isDanger ? " nova-question-button-danger" : ""}`} onClick={() => respond({ confirmed: true })}><Check size={15} />{isToolPermission ? "允许执行" : "确认"}</button>
+            <button type="button" className="nova-question-button-primary" onClick={() => respond({ confirmed: true })}><Check size={15} />{isToolPermission ? "允许执行" : "确认"}</button>
           </div>
         )}
 
