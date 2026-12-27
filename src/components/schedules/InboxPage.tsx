@@ -80,7 +80,7 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
         <div>
           <button className="inbox-back" onClick={onBack}><ArrowLeft size={14} />定时任务</button>
           <h1>主动消息中心</h1>
-          <p>今天已发送 {data?.sentToday ?? 0} 条消息 · {data?.lastAttempt ? "上次整理 " + date(data.lastAttempt) : "尚未整理"}</p>
+          <p>今天已自动推送 {data?.sentToday ?? 0} 条消息 · {data?.lastAttempt ? "上次整理 " + date(data.lastAttempt) : "尚未整理"}</p>
         </div>
         <div className="inbox-actions">
           <button className="task-toolbar-button" aria-label="刷新" disabled={busy} onClick={() => void refresh()}><RefreshCw size={15} /></button>
@@ -88,7 +88,7 @@ export function InboxPage({ onBack }: { onBack: () => void }) {
             onClick={() => void act()}><Sparkles size={15} />立即整理</button>
         </div>
       </header>
-      <p className="inbox-hint">自定义 Bot 自主决定是否发送，原文优先投递。其他线索通常等候 30 分钟再整理。自动推送时段 09:00–22:00，所有来源每天合计最多 10 条，批次间隔至少 2 小时。手动整理不受时段和间隔限制，每次最多 2 条，计入每日额度。</p>
+      <p className="inbox-hint">自定义 Bot 自主决定是否发送，原文优先投递。其他线索通常等候 30 分钟再整理。自动推送时段 09:00–22:00，所有来源每天合计最多 10 条。手动整理每次最多发送 2 条，不受时段限制，也不占用自动推送额度。</p>
       <nav aria-label="按处理状态筛选">
         {(Object.keys(filters) as Array<keyof typeof filters>).map((tab) =>
           <button key={tab} aria-pressed={filter === tab} onClick={() => setFilter(tab)}>

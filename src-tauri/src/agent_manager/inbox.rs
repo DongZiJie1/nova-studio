@@ -74,6 +74,9 @@ struct Inbox {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Receipt {
+    // Legacy receipts did not distinguish manual and automatic delivery.
+    #[serde(default)]
+    manual: bool,
     at: i64,
     text: String,
 }
@@ -197,6 +200,7 @@ impl Inbox {
     fn sent_today(&self, now: DateTime<Local>) -> usize {
         self.history
             .iter()
+            .filter(|r| !r.manual)
             .filter(|r| {
                 DateTime::from_timestamp(r.at, 0)
                     .is_some_and(|d| d.with_timezone(&Local).date_naive() == now.date_naive())
@@ -209,15 +213,7 @@ impl Inbox {
     }
 
     fn allowed(&self, now: DateTime<Local>, manual: bool) -> bool {
-        if self.remaining(now) == 0 {
-            return false;
-        }
-        manual
-            || ((9..22).contains(&now.hour())
-                && self
-                    .history
-                    .last()
-                    .is_none_or(|r| now.timestamp() - r.at >= 7200))
+        manual || ((9..22).contains(&now.hour()) && self.remaining(now) > 0)
     }
 
     fn due(&self, now: DateTime<Local>, manual: bool, woken: bool) -> bool {
@@ -225,8 +221,7 @@ impl Inbox {
             return false;
         }
         let t = now.timestamp();
-        let retry_delay = if self.error.is_some() { HALF_HOUR } else { 300 };
-        if !manual && t - self.last_attempt < retry_delay {
+        if !manual && self.error.is_some() && t - self.last_attempt < HALF_HOUR {
             return false;
         }
         if !self.outbox.is_empty() {
@@ -500,12 +495,7 @@ impl AgentManager {
             };
         };
         let now = Local::now();
-        if !self.inbox_access(false, |q| {
-            if manual && q.remaining(now) == 0 {
-                return Err(format!("今天已发送 {DAILY_LIMIT} 条主动消息，请明天再试"));
-            }
-            Ok(q.due(now, manual, woken))
-        })? {
+        if !self.inbox_access(false, |q| Ok(q.due(now, manual, woken)))? {
             return Ok(0);
         }
         if !self.inbox_idle().await? {
@@ -536,7 +526,7 @@ impl AgentManager {
         now: DateTime<Local>,
         manual: bool,
     ) -> Result<usize, String> {
-        let budget = snapshot.remaining(now).min(2);
+        let budget = if manual { 2 } else { snapshot.remaining(now).min(2) };
         if snapshot.outbox.is_empty() {
             let mut batch = snapshot.pending(now.timestamp());
             let plan = if let Some(plan) = Plan::bot_messages(&batch, budget) {
@@ -633,6 +623,7 @@ impl AgentManager {
                     i.message = Some(message.text.clone());
                 }
                 q.history.push(Receipt {
+                    manual,
                     at: Local::now().timestamp(),
                     text: message.text,
                 });
@@ -767,17 +758,18 @@ mod tests {
         let now = at(13, 30);
         for n in 0..10 {
             q.history.push(Receipt {
-                at: now.timestamp() - 7200,
+                manual: false,
+                at: now.timestamp(),
                 text: n.to_string(),
             });
             assert_eq!(q.remaining(now), 9 - n);
         }
         assert!(!q.due(now, false, true));
-        assert!(!q.due(now, true, true));
-        q.history.remove(0);
+        assert!(q.due(now, true, true));
+        q.history.last_mut().unwrap().manual = true;
+        q.last_attempt = now.timestamp();
+        assert_eq!(q.remaining(now), 1);
         assert!(q.due(now, false, true));
-        q.history.last_mut().unwrap().at += 1;
-        assert!(!q.due(now, false, true));
         assert_eq!(q.remaining(now + chrono::Duration::days(1)), 10);
     }
 
@@ -788,6 +780,7 @@ mod tests {
         for day in (1..=6).rev() {
             for n in 0..10 {
                 q.history.push(Receipt {
+                    manual: false,
                     at: (now - chrono::Duration::days(day)).timestamp(),
                     text: format!("{day}-{n}"),
                 });
@@ -858,7 +851,7 @@ mod tests {
         manager.inbox_access(true, |q| {
             q.items[0].status = Status::Sent;
             q.items[0].message = Some("提醒".into());
-            q.history.push(Receipt { at: now, text: "提醒".into() });
+            q.history.push(Receipt { manual: false, at: now, text: "提醒".into() });
             Ok(())
         }).unwrap();
         let note = |t:i64, text:&str| json!({"customType":"nova_studio.attention","timestamp":t*1000,"content":text});
