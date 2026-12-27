@@ -829,7 +829,7 @@
 .result-editor .dataset-bar {
   margin-bottom: 10px;
 }
-.lab-form .result-editor textarea,
+:is(.lab-form, .project-notes) .result-editor textarea,
 .result-preview {
   display: block;
   box-sizing: border-box;
@@ -842,7 +842,7 @@
   border-radius: 12px;
   overflow: auto;
 }
-.lab-form .result-editor textarea {
+:is(.lab-form, .project-notes) .result-editor textarea {
   font: 14px / 1.7 var(--font-mono);
   resize: vertical;
 }
@@ -909,18 +909,18 @@
   grid-template-columns: 3.5em minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
-:is(.result-preview, .result-content) > .md-body:has(> .result-table) {
+:is(.result-preview, .result-content, .version-background-body) > .md-body:has(> .result-table) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px 18px;
 }
-:is(.result-preview, .result-content) .md-body:has(> .result-table) > * {
+:is(.result-preview, .result-content, .version-background-body) .md-body:has(> .result-table) > * {
   flex: 1 1 100%;
   min-width: 0;
   margin-block: 0;
 }
-:is(.result-preview, .result-content) .md-body > .result-table {
+:is(.result-preview, .result-content, .version-background-body) .md-body > .result-table {
   flex: 1 1 340px;
 }
 .result-table > :first-child {
@@ -950,3 +950,106 @@
 .run-details > summary:hover {
   color: var(--accent-soft);
 }
+
+.version-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.version-heading h2 {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.version-heading button {
+  flex-shrink: 0;
+}
+.version-background {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--color-bg-glass);
+}
+.version-background h3,
+.version-background summary {
+  font-size: 13px;
+  font-weight: 650;
+}
+.version-background summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+  cursor: pointer;
+}
+.version-background summary::-webkit-details-marker {
+  display: none;
+}
+.version-background-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.version-background summary:hover .version-background-toggle {
+  color: var(--accent-soft);
+}
+.version-background-collapse,
+.version-background-details[open] .version-background-expand,
+.version-background-details[open] + .version-background-preview {
+  display: none;
+}
+.version-background-details[open] .version-background-collapse {
+  display: inline;
+}
+.version-background-details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.version-background-body,
+.version-background-preview {
+  max-width: 76ch;
+  margin-top: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.version-background-body:has(> .md-body > .result-table) {
+  max-width: none;
+}
+.version-background-preview {
+  max-height: 3.3em;
+  overflow: hidden;
+}
+.version-background-preview p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.version-background .md-body > :first-child {
+  margin-top: 0;
+}
+.version-background .md-body > :last-child {
+  margin-bottom: 0;
+}
+
+.lab-project-link {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 18px;
+}
+.lab-project-link .lab-version { width: 100%; max-width: none; }
+.project-notes > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.project-notes h2 { font-size: 21px; font-weight: 650; }
+.project-notes .lab-primary:disabled { opacity: .55; cursor: default; }
+.project-notes .result-editor :is(textarea, .result-preview) { height: max(280px, 55vh); }
+.project-notes [role="alert"] { margin-bottom: 12px; }

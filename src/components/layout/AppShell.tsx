@@ -93,6 +93,7 @@ import { useTodoWarningCount } from "../todos/useTodoWarningCount";
 import { useScheduleCount } from "../schedules/useScheduleCount";
 import { FlaskConical } from "lucide-react";
 import { ExperimentsPage } from "../ExperimentsPage";
+import { initializeExperiments } from "../../lib/experiments";
 import { TodoPage } from "../todos/TodoPage";
 import { AgentTeamsPage } from "../agents/AgentTeamsPage";
 import { SchedulePage } from "../schedules/SchedulePage";
@@ -1468,6 +1469,7 @@ const WorktreeReviewPanel = memo(function WorktreeReviewPanel({
 });
 
 export function AppShell() {
+  useEffect(() => { void initializeExperiments().catch(console.error); }, []);
   const agents = useAgentStore((s) => s.agents);
   const activeAgent = agents.find((agent) => agent.id === PERSONAL_AGENT_ID);
   const activeId = activeAgent?.id;

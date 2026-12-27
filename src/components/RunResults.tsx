@@ -1,3 +1,4 @@
+import { DescriptionEditor, TodoImage } from "./todos/TodoImages";
 import { datasetPaths, type DatasetPaths } from "./Dataset";
 import { useState } from "react";
 import { Markdown } from "./chat/Markdown";
@@ -44,6 +45,12 @@ function resultLayout() {
   };
 }
 
+const experimentLayoutPlugins = [resultLayout];
+
+export function ExperimentMarkdown({ content }: { content: string }) {
+  return <Markdown image={TodoImage} layoutPlugin={experimentLayoutPlugins} content={content} />;
+}
+
 type Values = Record<string, string>;
 type LegacyResults = { base: Values; after: Values; validation: DatasetPaths };
 export type Results = LegacyResults | { markdown: string; validation: DatasetPaths };
@@ -86,8 +93,16 @@ export function savedResults(data: FormData, previous: Results | undefined, vali
   return markdown.trim() ? { markdown, validation: previous?.validation ?? validation } : undefined;
 }
 
-export function ResultEditor({ initial }: { initial?: Results }) {
-  const [text, setText] = useState(() => source(initial));
+export function ResultEditor({ initial, initialText, value, onEdit, readOnly, label = "实验结果" }: {
+  initial?: Results;
+  initialText?: string;
+  value?: string;
+  onEdit?: (text: string) => void;
+  readOnly?: boolean;
+  label?: string;
+}) {
+  const [localText, setText] = useState(() => initialText ?? source(initial));
+  const text = value ?? localText;
   const [preview, setPreview] = useState(false);
   return (
     <div className="result-editor">
@@ -106,19 +121,22 @@ export function ResultEditor({ initial }: { initial?: Results }) {
         </div>
         <small className="lab-end">Markdown</small>
       </div>
-      <div hidden={preview}>
-        <textarea
-          aria-label="实验结果 Markdown"
+      <fieldset hidden={preview} disabled={readOnly} style={{ minWidth: 0 }}>
+        <DescriptionEditor
+          aria-label={label + " Markdown"}
           name="resultMarkdown"
           spellCheck={false}
-          placeholder={"## 实验结论\n\n在这里记录训练前后的变化、验证集表现和观察到的问题…"}
+          placeholder={label === "项目结论"
+            ? "用 Markdown 写下项目总结…"
+            : "## 版本结论\n\n在这里记录训练前后的变化、验证集表现和观察到的问题…"}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          readOnly={readOnly}
+          onValue={onEdit ?? setText}
         />
-      </div>
+      </fieldset>
       {preview && (
         <div className="result-preview">
-          {text.trim() ? <Markdown layoutPlugin={[resultLayout]} content={text} /> : <p>输入 Markdown 后即可预览。</p>}
+          {text.trim() ? <ExperimentMarkdown content={text} /> : <p>输入 Markdown 后即可预览。</p>}
         </div>
       )}
     </div>
@@ -133,7 +151,7 @@ export function ResultContent({ results, validation }: { results: Results; valid
     <section className="result-content">
       <h5>实验结果</h5>
       {changed && <p>原验证集路径：{original.join("、")}</p>}
-      <Markdown layoutPlugin={[resultLayout]} content={source(results)} />
+      <ExperimentMarkdown content={source(results)} />
     </section>
   );
 }

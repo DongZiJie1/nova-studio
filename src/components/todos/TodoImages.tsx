@@ -107,7 +107,7 @@ export function DescriptionEditor({ value, onValue, ...props }: Omit<ComponentPr
     const field = ref.current;
     if (!field) return;
     const text = sources.map(src => `![图片](${src})`).join("\n");
-    if (field.value.length + text.length - (field.selectionEnd - field.selectionStart) > field.maxLength) {
+    if (field.maxLength >= 0 && field.value.length + text.length - (field.selectionEnd - field.selectionStart) > field.maxLength) {
       throw new Error("插入后将超过字数限制");
     }
     field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");

@@ -3,6 +3,7 @@ mod agent_manager;
 mod agent_process;
 mod commands;
 mod datasets;
+mod experiments;
 mod todo_images;
 mod nova_host_process;
 mod rpc_types;
@@ -294,6 +295,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             datasets::pick_dataset, datasets::preview_dataset,
+            experiments::read_experiments, experiments::save_experiments,
             persistent_agents::list_persistent_agents,
             persistent_agents::list_installed_agent_skills,
             persistent_agents::list_agent_tools,

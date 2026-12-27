@@ -1,9 +1,11 @@
-import { ResultEditor, ResultContent, savedResults, type Results } from "./RunResults";
+import { Markdown } from "./chat/Markdown";
+import { ExperimentMarkdown, ResultEditor, ResultContent, savedResults, type Results } from "./RunResults";
 import { FolderCard } from "./FolderCard";
-import { useState, useRef, useLayoutEffect, type CSSProperties } from "react";
+import { useEffect, useState, useRef, useLayoutEffect, type CSSProperties } from "react";
+import { readExperiments, saveExperiments } from "../lib/experiments";
 import "./experiments.css";
 import { DatasetGroup, DatasetFields, type DatasetFocus, type DatasetPaths } from "./Dataset";
-import { ChevronRight, Folder, Layers, ChartNoAxesCombined, ArrowLeft, Pencil, Plus, Trash2, SlidersHorizontal } from "lucide-react";
+import { NotebookText, ChevronRight, Folder, Layers, ChartNoAxesCombined, ArrowLeft, Pencil, Plus, Trash2, SlidersHorizontal } from "lucide-react";
 
 const loraFields = [
   ["model", "基座", "Qwen2.5-0.5B Base", "text"],
@@ -27,13 +29,12 @@ type Run = {
   notes: string;
   created: number;
 };
-type Version = { id: string; name: string; background?: string; train: string | string[]; validation: DatasetPaths; runs: Run[] };
-type Project = { id: string; name: string; versions: Version[] };
+type Version = { id: string; name: string; background?: string; conclusion?: string; train: string | string[]; validation: DatasetPaths; runs: Run[] };
+type Project = { id: string; name: string; conclusion?: string; versions: Version[] };
 type Editor =
   | { kind: "项目"; item?: Project }
-  | { kind: "版本"; item?: Version; focus?: DatasetFocus }
+  | { kind: "版本"; item?: Version; focus?: DatasetFocus; showConclusion?: boolean }
   | { kind: "实验记录"; item?: Run; showResults?: boolean };
-const key = "nova.model-experiments.v1";
 const button = "lab-button";
 const primary = "lab-button lab-primary";
 
@@ -41,29 +42,76 @@ function update<T extends { id: string }>(items: T[], item: T, remove: boolean) 
   if (remove) return items.filter((i) => i.id !== item.id);
   return items.some((i) => i.id === item.id) ? items.map((i) => (i.id === item.id ? item : i)) : [item, ...items];
 }
-function readProjects(): Project[] | null {
-  try {
-    const projects = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(projects) &&
-      projects.every((p) => Array.isArray(p.versions) && p.versions.every((v: Version) => Array.isArray(v.runs)))
-      ? projects
-      : null;
-  } catch {
-    return null;
-  }
+function VersionBackground({ background }: { background: string }) {
+  const paragraphs = background.trim().split(/\r?\n[ \t]*\r?\n/);
+  const long = paragraphs.length > 2 || background.length > 220 || background.split("\n").length > 5;
+
+  return (
+    <section className="version-background" aria-label="实验背景">
+      {long ? (
+        <>
+          <details className="version-background-details">
+            <summary>
+              <span>实验背景</span>
+              <span className="version-background-toggle">
+                <span className="version-background-expand">展开</span>
+                <span className="version-background-collapse">收起</span>
+                <ChevronRight size={14} aria-hidden="true" />
+              </span>
+            </summary>
+            <div className="version-background-body"><ExperimentMarkdown content={background} /></div>
+          </details>
+          <div className="version-background-preview">
+            <Markdown content={paragraphs[0]} />
+          </div>
+        </>
+      ) : (
+        <>
+          <h3>实验背景</h3>
+          <div className="version-background-body"><ExperimentMarkdown content={background} /></div>
+        </>
+      )}
+    </section>
+  );
 }
+
 export function ExperimentsPage() {
-  const [projects, setProjects] = useState(readProjects);
+  const [snapshot, setSnapshot] = useState<{ raw: string | null; projects: Project[] } | null>();
+  const projects = snapshot?.projects;
   const [pid, selectProject] = useState("");
-  const [vid, selectVersion] = useState("");
-  const [choosingType, setChoosingType] = useState(false);
+  const [vid, selectVersion] = useState<string | null>("");
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const saving = useRef(false);
   const settingsDialog = useRef<HTMLDialogElement>(null);
   const [settingsRun, setSettingsRun] = useState<Run>();
   const settingsTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    let stopped = false;
+    async function refresh() {
+      if (dialog.current?.open || saving.current) return;
+      try {
+        const raw = await readExperiments();
+        const projects: Project[] = JSON.parse(raw ?? "[]");
+        if (!Array.isArray(projects) || !projects.every((project) =>
+          Array.isArray(project.versions) && project.versions.every((version) => Array.isArray(version.runs))
+        )) throw new Error("实验数据格式无效");
+        if (!stopped && !dialog.current?.open && !saving.current) {
+          setSnapshot((previous) => previous?.raw === raw ? previous : { raw, projects });
+        }
+      } catch {
+        if (!stopped && !dialog.current?.open && !saving.current) setSnapshot(null);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
   useLayoutEffect(() => {
     if (!settingsRun) return;
     settingsDialog.current?.showModal();
@@ -72,33 +120,77 @@ export function ExperimentsPage() {
   const project = projects?.find((p) => p.id === pid);
   const page = useRef<HTMLElement>(null);
   function enter(id: string) {
+    setNoteError("");
     selectProject(id);
     selectVersion("");
     page.current?.scrollTo(0, 0);
   }
   const version = project?.versions.find((v) => v.id === vid) ?? project?.versions[0];
+  function navigate(id: string | null) {
+    selectVersion(id);
+    page.current?.scrollTo(0, 0);
+  }
   function open(e: Editor) {
     setError("");
     setDeleting(false);
-    setChoosingType(e.kind === "实验记录" && !e.item);
     setEditor(e);
     dialog.current?.showModal();
   }
   const resultRun = editor?.kind === "实验记录" && editor.showResults ? editor.item : undefined;
-  function save(data: FormData) {
-    if (!projects || !editor || choosingType) return;
+  const conclusionVersion = editor?.kind === "版本" && editor.showConclusion ? editor.item : undefined;
+  const [drafts, setDrafts] = useState<Record<string, { base: string; text: string }>>({});
+  const [noteError, setNoteError] = useState("");
+  const [pending, setPending] = useState(false);
+  const savedNote = project?.conclusion ?? "";
+  const draft = drafts[pid];
+  const conflict = draft && draft.base !== savedNote && draft.text !== savedNote;
+
+  async function saveNote() {
+    if (!project || !snapshot || !draft || conflict || saving.current) return;
+    const projects = update(snapshot.projects, { ...project, conclusion: draft.text || undefined }, false);
+    const raw = JSON.stringify(projects);
+    saving.current = true;
+    setPending(true);
+    setNoteError("");
+    try {
+      if (!await saveExperiments(snapshot.raw, raw)) {
+        setNoteError("实验数据已更新，请稍后重试。");
+        return;
+      }
+      setSnapshot({ raw, projects });
+      setDrafts((previous) => {
+        const next = { ...previous };
+        delete next[pid];
+        return next;
+      });
+    } catch {
+      setNoteError("保存失败，请检查存储权限后重试。");
+    } finally {
+      saving.current = false;
+      setPending(false);
+    }
+  }
+  async function save(data: FormData) {
+    if (!snapshot || !projects || !editor || saving.current) return;
     const field = (k: string) => String(data.get(k) ?? "").trim();
-    const name = resultRun?.name ?? (deleting ? editor.item!.name : field("name"));
+    const name = conclusionVersion?.name ?? resultRun?.name ?? (deleting ? editor.item!.name : field("name"));
     const id = editor.item?.id ?? crypto.randomUUID();
     const items = editor.kind === "项目" ? projects : editor.kind === "版本" ? project!.versions : version!.runs;
     if (!deleting && (!name || items.some((i) => i.id !== id && i.name === name)))
       return setError("请输入未使用的名称");
     let next: Project[];
     if (editor.kind === "项目") {
-      next = update(projects, { id, name, versions: editor.item?.versions ?? [] }, deleting);
+      next = update(projects, {
+        ...editor.item, id, name, versions: editor.item?.versions ?? [],
+      }, deleting);
     } else {
       let versions: Version[];
-      if (editor.kind === "版本") {
+      if (conclusionVersion) {
+        versions = update(project!.versions, {
+          ...conclusionVersion,
+          conclusion: field("resultMarkdown") || undefined,
+        }, false);
+      } else if (editor.kind === "版本") {
         const background = field("background");
         if (!deleting && !editor.item && !background) return setError("请填写实验背景");
         const train = data.getAll("train").map((value) => String(value).trim()),
@@ -107,7 +199,7 @@ export function ExperimentsPage() {
           return setError("请填写训练集和验证集");
         if (!deleting && new Set(train).size !== train.length) return setError("请移除重复的训练集");
         if (!deleting && new Set(validation).size !== validation.length) return setError("请移除重复的验证集");
-        versions = update(project!.versions, { id, name, background, train, validation, runs: editor.item?.runs ?? [] }, deleting);
+        versions = update(project!.versions, { id, name, background, conclusion: editor.item?.conclusion, train, validation, runs: editor.item?.runs ?? [] }, deleting);
       } else if (resultRun) {
         const runs = update(
           version!.runs,
@@ -117,7 +209,7 @@ export function ExperimentsPage() {
         versions = update(project!.versions, { ...version!, runs }, false);
       } else {
         let config: Run["config"];
-        if (!deleting && (!editor.item || editor.item.config)) {
+        if (!deleting && editor.item?.config) {
           const values = {} as LoraConfig;
           for (const [key, label, , kind] of loraFields) {
             const value = field(key);
@@ -157,14 +249,20 @@ export function ExperimentsPage() {
       }
       next = update(projects, { ...project!, versions }, false);
     }
+    const raw = JSON.stringify(next);
+    saving.current = true;
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      if (!await saveExperiments(snapshot.raw, raw)) {
+        return setError("实验数据已更新，请关闭编辑窗口，等待页面刷新后重新编辑。");
+      }
     } catch {
       return setError("本地保存失败，请检查可用空间和存储权限");
+    } finally {
+      saving.current = false;
     }
-    setProjects(next);
+    setSnapshot({ raw, projects: next });
     if (editor.kind === "项目" && (deleting || !editor.item)) enter(deleting ? "" : id);
-    if (editor.kind === "版本") selectVersion(id);
+    if (editor.kind === "版本") navigate(id);
     dialog.current?.close();
   }
   function edit(e: Editor) {
@@ -222,7 +320,9 @@ export function ExperimentsPage() {
             <div className="lab-end">{add(project ? "版本" : "项目")}</div>
           )}
         </header>
-        {!projects ? (
+        {snapshot === undefined ? (
+          <p role="status">正在读取实验数据…</p>
+        ) : !projects ? (
           <p role="alert">无法读取本地实验数据，已暂停写入。</p>
         ) : !project ? (
           <div className="todo-folder-scroll lab-folders">
@@ -281,6 +381,12 @@ export function ExperimentsPage() {
         ) : (
           <div className="lab-workspace">
             <aside>
+              <div className="lab-project-link">
+                <button className="lab-version" aria-pressed={vid === null} onClick={() => navigate(null)}>
+                  <NotebookText size={17} />
+                  <span>项目结论</span>
+                </button>
+              </div>
               <h2>版本 · {project.versions.length}</h2>
               <nav aria-label="实验版本">
                 {/* New versions are stored at the front. Display them in creation order. */}
@@ -288,11 +394,8 @@ export function ExperimentsPage() {
                   <button
                     key={v.id}
                     className="lab-version"
-                    aria-pressed={version === v}
-                    onClick={() => {
-                      selectVersion(v.id);
-                      page.current?.scrollTo(0, 0);
-                    }}
+                    aria-pressed={vid !== null && version === v}
+                    onClick={() => navigate(v.id)}
                   >
                     <Layers size={16} />
                     <span>{v.name}</span>
@@ -301,8 +404,34 @@ export function ExperimentsPage() {
                 ))}
               </nav>
             </aside>
-            <div className="lab-detail" key={version?.id}>
-              {!version ? (
+            <div className="lab-detail" key={vid === null ? "project" : version?.id}>
+              {vid === null ? (
+                <article className="project-notes">
+                  <header>
+                    <h2>项目结论</h2>
+                    <button className={primary} disabled={pending || conflict || !draft || draft.text === savedNote}
+                      onClick={() => void saveNote()}>
+                      {pending ? "保存中…" : savedNote && (!draft || draft.text === savedNote) ? "已保存" : "保存"}
+                    </button>
+                  </header>
+                  {conflict ? (
+                    <p role="alert">项目结论已在其他位置更新，请先复制草稿。
+                      <button className={button} onClick={() => setDrafts(({ [pid]: _, ...rest }) => rest)}>载入最新结论</button>
+                    </p>
+                  ) : noteError && <p role="alert">{noteError}</p>}
+                  <ResultEditor label="项目结论" value={draft?.text ?? savedNote} readOnly={pending}
+                    onEdit={(text) => {
+                      setNoteError("");
+                      setDrafts((previous) => {
+                        const next = { ...previous };
+                        if (text === savedNote) delete next[pid];
+                        else next[pid] = { base: draft?.base ?? savedNote, text };
+                        return next;
+                      });
+                    }}
+                  />
+                </article>
+              ) : !version ? (
                 <div className="lab-empty">
                   <Layers size={34} />
                   <h2>创建第一个版本</h2>
@@ -312,12 +441,12 @@ export function ExperimentsPage() {
               ) : (
                 <>
                   <header>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg font-semibold">{version.name}</h2>
+                    <div className="version-heading">
+                      <h2>{version.name}</h2>
                       {edit({ kind: "版本", item: version })}
                     </div>
                     {version.background && (
-                      <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{version.background}</p>
+                      <VersionBackground background={version.background} />
                     )}
                   </header>
                   <DatasetGroup
@@ -325,6 +454,23 @@ export function ExperimentsPage() {
                     validation={version.validation}
                     edit={(focus) => open({ kind: "版本", item: version, focus })}
                   />
+                  <section className="version-background version-conclusion" aria-label="版本结论">
+                    <header className="dataset-bar">
+                      <h3>版本结论</h3>
+                      <button
+                        type="button"
+                        className={button + " lab-end"}
+                        onClick={() => open({ kind: "版本", item: version, showConclusion: true })}
+                      >
+                        {version.conclusion ? "编辑结论" : "填写结论"}
+                      </button>
+                    </header>
+                    {version.conclusion && (
+                      <div className="version-background-body">
+                        <ExperimentMarkdown content={version.conclusion} />
+                      </div>
+                    )}
+                  </section>
                   <div className="flex items-center justify-between">
                     <h3 className="font-semibold">实验记录 · {version.runs.length}</h3>
                     {add("实验记录")}
@@ -421,13 +567,13 @@ export function ExperimentsPage() {
       </dialog>
       <dialog
         aria-labelledby="lab-dialog-title"
-        data-new-run={editor?.kind === "实验记录" && (!editor.item || !!resultRun)}
+        data-new-run={!!conclusionVersion || (editor?.kind === "实验记录" && (!editor.item || !!resultRun))}
         ref={dialog}
         onClose={() => setEditor(undefined)}
         className={
-          resultRun
+          resultRun || conclusionVersion
             ? "lab-modal run-dialog only-results"
-            : editor?.kind === "实验记录" && !choosingType && !deleting && (!editor.item || editor.item.config)
+            : editor?.kind === "实验记录" && !deleting
               ? "lab-modal run-dialog"
               : "lab-modal"
         }
@@ -437,7 +583,7 @@ export function ExperimentsPage() {
             className="lab-form"
             onSubmit={(e) => {
               e.preventDefault();
-              save(new FormData(e.currentTarget));
+              void save(new FormData(e.currentTarget));
             }}
           >
             <h2 id="lab-dialog-title">
@@ -446,31 +592,25 @@ export function ExperimentsPage() {
                   <Trash2 size={18} />
                 ) : editor.kind === "项目" ? (
                   <Folder size={18} />
-                ) : editor.kind === "版本" ? (
+                ) : editor.kind === "版本" && !conclusionVersion ? (
                   <Layers size={18} />
                 ) : (
                   <ChartNoAxesCombined size={18} />
                 )}
               </span>
-              {resultRun
+              {conclusionVersion
+                ? "版本结论 · " + conclusionVersion.name
+                : resultRun
                 ? "实验结果 · " + resultRun.name
                 : (deleting ? "删除" : editor.item ? "编辑" : "新建") + editor.kind}
-              {editor.kind === "实验记录" && !choosingType && !deleting && (!editor.item || editor.item.config) && (
+              {editor.kind === "实验记录" && !deleting && editor.item?.config && (
                 <small className="run-type">LoRA</small>
               )}
             </h2>
-            {resultRun ? (
+            {conclusionVersion ? (
+              <ResultEditor initialText={conclusionVersion.conclusion} label="版本结论" />
+            ) : resultRun ? (
               <ResultEditor initial={resultRun.results} />
-            ) : choosingType ? (
-              <>
-                <p>选择实验类型</p>
-                <button type="button" autoFocus className="run-choice" onClick={() => setChoosingType(false)}>
-                  <Layers size={20} />
-                  <strong>LoRA</strong>
-                  <span className="run-type">默认</span>
-                  <ChevronRight className="lab-end" size={18} />
-                </button>
-              </>
             ) : deleting ? (
               <p className="break-words">确认删除「{editor.item?.name}」及其全部下级数据？此操作无法撤销。</p>
             ) : (
@@ -496,11 +636,18 @@ export function ExperimentsPage() {
                 )}
                 {editor.kind === "实验记录" && (
                   <>
-                    <details className="run-comparison">
-                      <summary>实验结果 · Markdown</summary>
-                      <ResultEditor initial={editor.item?.results} />
-                    </details>
-                    {!editor.item || editor.item.config ? (
+                    {editor.item ? (
+                      <details className="run-comparison">
+                        <summary>实验结果 · Markdown</summary>
+                        <ResultEditor initial={editor.item.results} />
+                      </details>
+                    ) : (
+                      <div className="grid gap-2">
+                        <h3 className="text-sm font-medium">实验结果</h3>
+                        <ResultEditor />
+                      </div>
+                    )}
+                    {editor.item?.config ? (
                       <div className="run-fields">
                         {loraFields.map(([key, label, defaultValue, kind]) => (
                           <label key={key}>
@@ -517,16 +664,18 @@ export function ExperimentsPage() {
                           </label>
                         ))}
                       </div>
-                    ) : (
+                    ) : (editor.item?.model || editor.item?.params) ? (
                       <>
                         {input("模型", "model", editor.item?.model)}
                         {input("训练参数", "params", editor.item?.params, "学习率、批大小、轮数等", true)}
                       </>
+                    ) : null}
+                    {(editor.item?.config || editor.item?.metrics || editor.item?.notes) && (
+                      <div className="run-results">
+                        {input("其他指标", "metrics", editor.item?.metrics, "例如 F1 = 0.92", true)}
+                        {input("备注", "notes", editor.item?.notes, "版本结论、产物路径等", true)}
+                      </div>
                     )}
-                    <div className="run-results">
-                      {input("其他指标", "metrics", editor.item?.metrics, "例如 F1 = 0.92", true)}
-                      {input("备注", "notes", editor.item?.notes, "实验结论、产物路径等", true)}
-                    </div>
                   </>
                 )}
               </>
@@ -537,7 +686,7 @@ export function ExperimentsPage() {
               </p>
             )}
             <footer className="flex gap-2">
-              {editor.item && !deleting && !resultRun && (
+              {editor.item && !deleting && !resultRun && !conclusionVersion && (
                 <button
                   type="button"
                   className={button + " text-error"}
@@ -553,11 +702,9 @@ export function ExperimentsPage() {
               <button type="button" className={button + " lab-end lab-cancel"} onClick={() => dialog.current?.close()}>
                 取消
               </button>
-              {!choosingType && (
-                <button type="submit" className={deleting ? button + " lab-danger" : primary}>
-                  {deleting ? "确认删除" : "保存"}
-                </button>
-              )}
+              <button type="submit" className={deleting ? button + " lab-danger" : primary}>
+                {deleting ? "确认删除" : "保存"}
+              </button>
             </footer>
           </form>
         )}
