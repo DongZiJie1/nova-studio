@@ -407,6 +407,8 @@ export interface PersistedRpcContentBlock {
 }
 
 export interface PersistedRpcMessage {
+  model?: string;
+  usage?: import("./trajectory-usage").ResponseUsage;
   stopReason?: string;
   errorMessage?: string;
   entryId?: string;

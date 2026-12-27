@@ -1,3 +1,4 @@
+import { TrajectoryUsage } from "./TrajectoryUsage";
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import "./glacier-glass.css";
@@ -543,7 +544,7 @@ function formatTrajectoryStatus(value: ExecutionTrace["status"] | undefined): st
   return "已记录";
 }
 
-function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: SelectedTrajectoryEntry; modelName: string; traces: ExecutionTrace[] }) {
+function TrajectoryExecutionDetails({ entry, traces }: { entry: SelectedTrajectoryEntry; traces: ExecutionTrace[] }) {
   const data = entry.data && typeof entry.data === "object" ? entry.data as Record<string, unknown> : {};
   const role = typeof data.role === "string" ? data.role : typeof data.type === "string" ? data.type : entry.label.toLowerCase();
   const timestamp = data.timestamp;
@@ -560,7 +561,7 @@ function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: Selec
   const modelTrace = matchingTraces.find((trace) => trace.category === "model");
   const thinkingTrace = [...traces].reverse().find((trace) =>
     trace.category === "thinking" &&
-    (trace.parentTraceId === modelTrace?.traceId || (role === "streaming_thinking" && trace.status === "running")),
+    ((modelTrace && trace.parentTraceId === modelTrace.traceId) || (role === "streaming_thinking" && trace.status === "running")),
   );
   const primaryTrace = role === "thinking" || role === "streaming_thinking" ? thinkingTrace : modelTrace;
   const typeLabel = role === "tool" || role === "active_tool_call"
@@ -604,16 +605,12 @@ function TrajectoryExecutionDetails({ entry, modelName, traces }: { entry: Selec
         {isContextEntry && typeof data.name === "string" && <div><dt>资源名称</dt><dd>{data.name}</dd></div>}
         {isContextEntry && typeof data.path === "string" && <div><dt>来源路径</dt><dd>{data.path}</dd></div>}
         <div><dt>记录时间</dt><dd>{formatTrajectoryTime(timestamp)}</dd></div>
-        {(role === "assistant" || role === "streaming_assistant" || role === "thinking" || role === "streaming_thinking") && (
-          <div><dt>调用模型</dt><dd>{modelTrace?.model ?? modelName}</dd></div>
-        )}
         <div><dt>事件状态</dt><dd>{primaryTrace ? formatTrajectoryStatus(primaryTrace.status) : role.startsWith("streaming_") ? "执行中" : "已记录"}</dd></div>
         {primaryTrace && <div><dt>开始时间</dt><dd>{formatTrajectoryTime(primaryTrace.startedAt)}</dd></div>}
         {primaryTrace && <div><dt>结束时间</dt><dd>{formatTrajectoryTime(primaryTrace.endedAt)}</dd></div>}
         {primaryTrace && <div><dt>执行耗时</dt><dd>{formatTrajectoryDuration(primaryTrace.durationMs)}</dd></div>}
         {thinkingTrace && modelTrace && <div><dt>模型总耗时</dt><dd>{formatTrajectoryDuration(modelTrace.durationMs)}</dd></div>}
         {modelTrace?.stopReason && <div><dt>停止原因</dt><dd>{modelTrace.stopReason}</dd></div>}
-        {modelTrace?.usage && <div><dt>Token 用量</dt><dd>输入 {formatTokens(modelTrace.usage.input)} · 输出 {formatTokens(modelTrace.usage.output)} · 缓存读取 {formatTokens(modelTrace.usage.cacheRead)}</dd></div>}
       </dl>
       {toolCalls.length > 0 && (
         <section className="trajectory-execution-calls">
@@ -821,15 +818,6 @@ function parseContextTodos(content: string): Array<{ id: string; title: string; 
   } catch {
     return [];
   }
-}
-
-/** Compact token count formatting, matching the TUI footer (e.g. 7.8k, 313k, 1.2M). */
-function formatTokens(count: number): string {
-  if (count < 1000) return count.toString();
-  if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
-  if (count < 1000000) return `${Math.round(count / 1000)}k`;
-  if (count < 10000000) return `${(count / 1000000).toFixed(1)}M`;
-  return `${Math.round(count / 1000000)}M`;
 }
 
 async function loadBackgroundImage(path: string): Promise<string> {
@@ -1830,6 +1818,26 @@ export function AppShell() {
       return current ? { id: current.id, label: current.role, data: current.data } : null;
     });
   }, [trajectoryContextEntries]);
+
+  useEffect(() => {
+    if (!activeAgent || !selectedTrajectoryEntry) return;
+    const { id, data } = selectedTrajectoryEntry;
+    const row = data as { responseId?: string; type?: string };
+    const current = activeAgent.messages.find(m => m.id === id || (
+      row.responseId && m.responseId === row.responseId &&
+      ((row.type === "streaming_thinking" && m.role === "thinking") ||
+       (row.type === "streaming_assistant" && m.role === "assistant"))
+    ));
+    if (current && current !== data) {
+      setSelectedTrajectoryEntry({ ...selectedTrajectoryEntry, id: current.id, data: current });
+    } else if (row.responseId && row.responseId === activeAgent.currentResponseId && row.type?.startsWith("streaming_")) {
+      const content = row.type === "streaming_thinking" ? activeAgent.streamingThinking : activeAgent.streamingText;
+      if (content && content !== (data as { content?: string }).content) {
+        const timer = window.setTimeout(() => setSelectedTrajectoryEntry({ ...selectedTrajectoryEntry, data: { ...row, content } }), 120);
+        return () => window.clearTimeout(timer);
+      }
+    }
+  }, [activeAgent?.messages, activeAgent?.streamingText, activeAgent?.streamingThinking, activeAgent?.currentResponseId, selectedTrajectoryEntry]);
 
   const chatMessages = useMemo(() => {
     return (activeAgent?.messages ?? []).filter(({ role }) =>
@@ -3301,11 +3309,11 @@ export function AppShell() {
                               className={`trajectory-row trajectory-row-thinking trajectory-row-live ${selectedTrajectoryEntry?.id === "live-thinking" ? "trajectory-row-selected" : ""}`}
                               role="button"
                               tabIndex={0}
-                              onClick={() => selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { type: "streaming_thinking", content: activeAgent.streamingThinking } })}
+                              onClick={() => selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { responseId: activeAgent.currentResponseId, type: "streaming_thinking", content: activeAgent.streamingThinking } })}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
                                   event.preventDefault();
-                                  selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { type: "streaming_thinking", content: activeAgent.streamingThinking } });
+                                  selectTrajectoryEntry({ id: "live-thinking", label: "THINK", data: { responseId: activeAgent.currentResponseId, type: "streaming_thinking", content: activeAgent.streamingThinking } });
                                 }
                               }}
                             >
@@ -3346,11 +3354,11 @@ export function AppShell() {
                               className={`trajectory-row trajectory-row-assistant trajectory-row-live ${selectedTrajectoryEntry?.id === "live-assistant" ? "trajectory-row-selected" : ""}`}
                               role="button"
                               tabIndex={0}
-                              onClick={() => selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { type: "streaming_assistant", content: streamingText } })}
+                              onClick={() => selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { responseId: activeAgent.currentResponseId, type: "streaming_assistant", content: streamingText } })}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
                                   event.preventDefault();
-                                  selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { type: "streaming_assistant", content: streamingText } });
+                                  selectTrajectoryEntry({ id: "live-assistant", label: "ASSISTANT", data: { responseId: activeAgent.currentResponseId, type: "streaming_assistant", content: streamingText } });
                                 }
                               }}
                             >
@@ -3383,6 +3391,9 @@ export function AppShell() {
                         <X size={15} />
                       </button>
                     </header>
+                    {selectedTrajectoryEntry && (
+                      <TrajectoryUsage data={selectedTrajectoryEntry.data} traces={activeAgent.executionTraces} currentModel={activeModelName} />
+                    )}
                     <div className="trajectory-detail-tabs" role="tablist" aria-label="轨迹详情显示方式">
                       <button type="button" role="tab" aria-selected={trajectoryDetailView === "execution"} className={trajectoryDetailView === "execution" ? "trajectory-detail-tab-active" : ""} onClick={() => setTrajectoryDetailView("execution")}>执行信息</button>
                       <button type="button" role="tab" aria-selected={trajectoryDetailView === "json"} className={trajectoryDetailView === "json" ? "trajectory-detail-tab-active" : ""} onClick={() => setTrajectoryDetailView("json")}>完整信息</button>
@@ -3394,7 +3405,7 @@ export function AppShell() {
                         (selectedTrajectoryEntry.data as { role?: string } | undefined)?.role === "memory" ? (
                           <TrajectoryMemoryRetrievalDetails entry={selectedTrajectoryEntry} />
                         ) : (
-                          <TrajectoryExecutionDetails entry={selectedTrajectoryEntry} modelName={activeModelName} traces={activeAgent.executionTraces} />
+                          <TrajectoryExecutionDetails entry={selectedTrajectoryEntry} traces={activeAgent.executionTraces} />
                         )
                       ) : (
                         selectedTrajectoryEntry ? <TrajectoryFullDetails entry={selectedTrajectoryEntry} /> : null

@@ -54,6 +54,9 @@ export interface MessageAttachment {
 }
 
 export interface ChatMessage {
+  responseId?: string;
+  model?: string;
+  usage?: PersistedRpcMessage["usage"];
   id: string;
   entryId?: string;
   feedback?: "up" | "down";
@@ -68,6 +71,7 @@ export interface ChatMessage {
 }
 
 export interface AgentState {
+  currentResponseId?: string;
   id: string;
   parentAgentId: string | null;
   createdBy: string | null;
@@ -441,20 +445,21 @@ export function hydrateMessages(messages: PersistedRpcMessage[], feedback: Recor
     }
 
     if (message.role === "assistant") {
+      const response = { model: message.model, usage: message.usage };
       const failure = assistantFailure(message);
       if (failure) {
         hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "notice", content: failure, timestamp });
       }
       if (!Array.isArray(message.content)) {
         const content = messageText(message);
-        if (content) hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content, timestamp });
+        if (content) hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content, timestamp });
         continue;
       }
 
       let text = "";
       const flushText = () => {
         if (!text) return;
-        hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content: text, timestamp });
+        hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, feedback: message.entryId ? feedback[message.entryId] : undefined, role: "assistant", content: text, timestamp });
         text = "";
       };
       for (const block of message.content) {
@@ -462,7 +467,7 @@ export function hydrateMessages(messages: PersistedRpcMessage[], feedback: Recor
           text += block.text;
         } else if (block.type === "thinking" && typeof block.thinking === "string") {
           flushText();
-          hydrated.push({ id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "thinking", content: block.thinking, timestamp });
+          hydrated.push({ ...response, id: stableId(message.entryId, timestamp), entryId: message.entryId, role: "thinking", content: block.thinking, timestamp });
         } else if (
           block.type === "toolCall" &&
           typeof block.id === "string" &&
@@ -1058,6 +1063,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
             messages: [...agent.messages, {
               id: nextId(),
               role: "thinking",
+              responseId: agent.currentResponseId,
               content: agent.streamingThinking,
               timestamp: Date.now(),
             }],
@@ -1071,6 +1077,9 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
     case "message_lifecycle": {
       if (event.phase === "start") {
         if (event.message?.role === "custom") return agent;
+        if (event.message?.role === "assistant") {
+          return { ...agent, currentResponseId: nextId(), status: "streaming" };
+        }
         return { ...agent, status: "streaming" as const };
       }
       if (event.phase === "end") {
@@ -1152,6 +1161,16 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
             messageCount: Math.max(agent.messageCount, agent.messages.length + 1),
           };
         }
+        const responseId = agent.currentResponseId;
+        const response = lifecycleMessage as PersistedRpcMessage | undefined;
+        const metadata = { model: response?.model, usage: response?.usage, entryId: response?.entryId, responseId };
+        if (responseId && response?.role === "assistant") {
+          agent = {
+            ...agent,
+            currentResponseId: undefined,
+            messages: agent.messages.map(m => m.responseId === responseId ? { ...m, ...metadata } : m),
+          };
+        }
         const text = extractAssistantText(event.message);
 
         // Check for provider error (e.g. 400 from model API)
@@ -1167,7 +1186,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
           // If the last message already has identical content, skip adding.
           const lastMsg = agent.messages[agent.messages.length - 1];
           const isDuplicate =
-            lastMsg?.role === "assistant" && lastMsg.content === displayText;
+            lastMsg?.role === "assistant" && lastMsg.content === displayText && !responseId;
           if (isDuplicate) {
             return { ...agent, streamingText: "" };
           }
@@ -1178,6 +1197,7 @@ function applyEvent(agent: AgentState, event: ParsedEvent): AgentState {
               {
                 id: nextId(),
                 role: "assistant",
+                ...metadata,
                 content: displayText,
                 timestamp: Date.now(),
               },

@@ -17625,3 +17625,20 @@ summary.analysis-step-row:focus-visible {
   font-size: 12px;
 }
 .heartbeat-controls button:disabled { opacity: 0.5; cursor: default; }
+
+.trajectory-usage {
+  margin: 0 14px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-accent-start) 7%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.trajectory-usage > div { display: flex; justify-content: space-between; gap: 8px; }
+.trajectory-usage > div + div { margin-top: 6px; }
+.trajectory-usage strong { overflow-wrap: anywhere; text-align: right; }
+.trajectory-usage dl { display: grid; grid-template-columns: repeat(3, 1fr); margin: 9px 0 4px; }
+.trajectory-usage dd { font-size: 15px; font-weight: 600; margin: 0; }
+.trajectory-usage :is(strong, dd) { color: var(--color-text-primary); }
+.trajectory-usage small { display: block; margin-top: 5px; font-size: 10px; }
