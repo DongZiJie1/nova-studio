@@ -1,0 +1,82 @@
+/* Loaded before React so the first frame and the mounted app share one timeline. */
+html.nova-booting, html.nova-booting body { background: #080b20; }
+#nova-preboot {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  background: #080b20;
+  color: white;
+  user-select: none;
+  transition: opacity 500ms ease;
+}
+#nova-preboot.nova-preboot-exiting { opacity: 0; }
+.launch-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(135deg, #414ddf, #3531cc 52%, #6469f5);
+  animation: sky-open 1.2s cubic-bezier(.63,0,.24,1) both;
+}
+.launch-sky::before, .launch-sky::after {
+  content: "";
+  position: absolute;
+  inset: -26%;
+  background:
+    radial-gradient(ellipse 33% 42% at 24% 32%, #84c7ff, transparent),
+    radial-gradient(ellipse 35% 28% at 71% 75%, #aca9ff, transparent),
+    radial-gradient(ellipse 42% 44% at 67% 33%, #5158ec, transparent);
+  animation: sky-drift 7s ease-in-out infinite alternate;
+}
+.launch-sky::after {
+  background:
+    radial-gradient(ellipse 30% 46% at 32% 71%, #5a9ffb, transparent),
+    radial-gradient(ellipse 28% 35% at 70% 38%, #2927c3, transparent);
+  animation-direction: alternate-reverse;
+  animation-duration: 5s;
+}
+@keyframes sky-open {
+  0% { transform: scale(.065,.12) rotate(-20deg); border-radius: 50%; filter: blur(105px); opacity: 0; }
+  32% { transform: scale(.2,.33) rotate(12deg); border-radius: 48%; filter: blur(76px); opacity: 1; }
+  72% { transform: scale(.96); border-radius: 4%; filter: blur(8px); }
+  100% { transform: none; border-radius: 0; filter: none; }
+}
+@keyframes sky-drift {
+  from { transform: translate(-9%, -9%) rotate(-12deg); }
+  to { transform: translate(10%, 9%) rotate(24deg); }
+}
+.launch-star, .launch-title { grid-area: 1 / 1; position: relative; }
+.launch-star {
+  width: clamp(68px, 9vmin, 112px);
+  animation: star-rise 1.45s .85s both;
+}
+@keyframes star-rise {
+  0% { opacity: 0; transform: translateY(32px) scale(.82); filter: blur(10px); }
+  36%, 68% { opacity: 1; transform: none; filter: none; }
+  100% { opacity: 0; transform: translateY(-56px) scale(.94); filter: blur(9px); }
+}
+.launch-title {
+  font: 700 clamp(40px, 7.5vmin, 92px)/1.2 system-ui, sans-serif;
+  letter-spacing: -.055em;
+  white-space: nowrap;
+}
+.launch-title span {
+  display: inline-block;
+  animation: title-focus .68s cubic-bezier(.21,.7,.24,1) 2.22s both;
+}
+.launch-title span:nth-child(2) { animation-delay: 2.29s; }
+.launch-title span:nth-child(3) { animation-delay: 2.36s; }
+.launch-title span:nth-child(4) { animation-delay: 2.43s; }
+.launch-title span:nth-child(5) { animation-delay: 2.50s; }
+@keyframes title-focus {
+  from { transform: translate(22px, 22px) rotate(9deg); opacity: 0; filter: blur(14px); }
+  to { transform: none; opacity: 1; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #nova-preboot { transition-duration: 120ms; }
+  .launch-star { display: none; }
+  .launch-sky, .launch-sky::before, .launch-sky::after, .launch-title span { animation: none; }
+}

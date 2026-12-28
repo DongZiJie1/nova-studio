@@ -19,6 +19,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: { componentStack: string }) {
+    document.getElementById("nova-preboot")?.remove();
     console.error("[ErrorBoundary]", error.message, info.componentStack);
   }
 
