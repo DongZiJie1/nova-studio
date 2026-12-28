@@ -28,7 +28,7 @@ export type RpcCommand =
   | { type: "abort"; id?: string }
   | { type: "set_model"; id?: string; provider: string; modelId: string }
   | { type: "get_state"; id?: string }
-  | { type: "get_context_snapshot"; id?: string }
+  | { type: "get_context_snapshot"; id?: string; refresh?: boolean }
   | { type: "get_messages"; id?: string }
   | { type: "get_session_stats"; id?: string }
   | { type: "get_execution_traces"; id?: string }
@@ -305,6 +305,7 @@ export interface ContextSnapshotSkill {
 }
 
 export interface ContextSnapshot {
+  dailyUpdatedAt?: string;
   personalContext?: Array<{ kind: string; content: string }>;
   systemPrompt: string;
   tools: ContextSnapshotTool[];

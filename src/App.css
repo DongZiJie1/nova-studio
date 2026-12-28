@@ -17642,3 +17642,26 @@ summary.analysis-step-row:focus-visible {
 .trajectory-usage dd { font-size: 15px; font-weight: 600; margin: 0; }
 .trajectory-usage :is(strong, dd) { color: var(--color-text-primary); }
 .trajectory-usage small { display: block; margin-top: 5px; font-size: 10px; }
+
+.daily-snapshot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.daily-snapshot-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-accent-start) 10%, transparent);
+  color: var(--accent-soft);
+  cursor: pointer;
+}
+.daily-snapshot-bar button:hover { background: var(--surface-control-hover); }
+.daily-snapshot-bar button:disabled { opacity: .55; cursor: default; }

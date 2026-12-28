@@ -2242,8 +2242,9 @@ pub async fn request_execution_traces(
 pub async fn request_context_snapshot(
     state: State<'_, AgentManagerState>,
     agent_id: String,
+    refresh: Option<bool>,
 ) -> Result<(), String> {
-    state.0.request_context_snapshot(&agent_id).await
+    state.0.request_context_snapshot(&agent_id, refresh.unwrap_or(false)).await
 }
 
 #[tauri::command]

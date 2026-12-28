@@ -1396,10 +1396,10 @@ impl AgentManager {
     }
 
     /// Request the effective system prompt and its tool/instruction sources.
-    pub async fn request_context_snapshot(&self, agent_id: &str) -> Result<(), String> {
+    pub async fn request_context_snapshot(&self, agent_id: &str, refresh: bool) -> Result<(), String> {
         let agents = self.agents.read().await;
         let agent = agents.get(agent_id).ok_or("Agent not found")?;
-        agent.send_command(&RpcCommand::GetContextSnapshot { id: None })
+        agent.send_command(&RpcCommand::GetContextSnapshot { id: None, refresh })
     }
 
     pub async fn revert_file_change(

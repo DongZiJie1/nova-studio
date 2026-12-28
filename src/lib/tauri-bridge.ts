@@ -263,8 +263,8 @@ export async function requestExecutionTraces(agentId: string): Promise<void> {
   return invoke("request_execution_traces", { agentId });
 }
 
-export async function requestContextSnapshot(agentId: string): Promise<void> {
-  return invoke("request_context_snapshot", { agentId });
+export async function requestContextSnapshot(agentId: string, refresh = false): Promise<void> {
+  return invoke("request_context_snapshot", { agentId, refresh });
 }
 
 export interface ModelCatalogModel {

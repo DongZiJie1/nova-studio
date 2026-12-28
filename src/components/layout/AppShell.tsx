@@ -1,3 +1,4 @@
+import { DailySnapshotBar } from "./DailySnapshotBar";
 import { TrajectoryUsage } from "./TrajectoryUsage";
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
@@ -744,13 +745,17 @@ function TrajectoryFullDetails({ entry }: { entry: SelectedTrajectoryEntry }) {
       <div className="trajectory-memory-details">
         <div className="trajectory-memory-summary">
           <span>{todos.length}</span>
-          <div><strong>条待办</strong><p>会话开始时注入的待办摘要，描述可能已截断</p></div>
+          <div><strong>条待办</strong><p>近三个自然日新增或编辑的进度，按最近更新时间排列</p></div>
         </div>
         <div className="trajectory-memory-list">
           {todos.map((todo, index) => (
             <section className="trajectory-memory-section" key={todo.id || index}>
               <header><span>{String(index + 1).padStart(2, "0")}</span><strong>{todo.title}</strong></header>
               <div className="trajectory-todo-meta">{[todo.status, todo.priority, todo.topic, ...(todo.tags ?? [])].filter(Boolean).join(" · ")}</div>
+              {todo.dueAt && <p>截止 {todo.dueAt}</p>}
+              {todo.progress?.map((entry, i) => (
+                <p key={i}>{entry.at} · {entry.percent != null ? entry.percent + "% · " : ""}{entry.content}</p>
+              ))}
               {todo.description && <p>{todo.description}</p>}
               {Array.isArray(todo.history) && todo.history.length > 0 && (
                 <div className="trajectory-todo-history">
@@ -807,14 +812,27 @@ function parseUserMemorySections(content: string): Array<{ id: string; title: st
   });
 }
 
-function parseContextTodos(content: string): Array<{ id: string; title: string; description?: string; status?: string; priority?: string; topic?: string; tags?: string[]; history?: Array<{ type: string; from: string | null; to: string | null; changedAt: string }> }> {
+interface ContextTodo {
+  id?: string;
+  title: string;
+  description?: string;
+  status?: string;
+  priority?: string;
+  topic?: string;
+  tags?: string[];
+  dueAt?: string;
+  progress?: Array<{ at: string; percent?: number; content: string }>;
+  history?: Array<{ type: string; from: string | null; to: string | null; changedAt: string }>;
+}
+
+function parseContextTodos(content: string): ContextTodo[] {
   const jsonStart = content.indexOf("\n[");
   if (jsonStart < 0) return [];
   try {
     const value: unknown = JSON.parse(content.slice(jsonStart + 1).trim());
     if (!Array.isArray(value)) return [];
-    return value.filter((item): item is { id: string; title: string; description?: string; status?: string; priority?: string; topic?: string; tags?: string[]; history?: Array<{ type: string; from: string | null; to: string | null; changedAt: string }> } =>
-      item !== null && typeof item === "object" && typeof item.id === "string" && typeof item.title === "string");
+    return value.filter((item): item is ContextTodo =>
+      item !== null && typeof item === "object" && typeof item.title === "string");
   } catch {
     return [];
   }
@@ -1737,6 +1755,7 @@ export function AppShell() {
     if (!snapshot) return [];
     const userMemoryMatch = snapshot.systemPrompt.match(/<user_memory>\n([\s\S]*?)\n<\/user_memory>/);
     const userMemories = userMemoryMatch ? parseUserMemorySections(userMemoryMatch[1]) : [];
+    const experimentMatch = snapshot.systemPrompt.match(/<user_experiments>\n([\s\S]*?)\n<\/user_experiments>/);
     const todoMatch = snapshot.systemPrompt.match(/<user_todos>\n([\s\S]*?)\n<\/user_todos>/);
     const contextTodos = todoMatch ? parseContextTodos(todoMatch[1]) : [];
     const entries = [
@@ -1809,11 +1828,20 @@ export function AppShell() {
         data: { type: "context_todos", content: todoMatch[1] },
       });
     }
+    if (experimentMatch) {
+      entries.splice(1 + Number(!!userMemoryMatch) + Number(!!todoMatch), 0, {
+        id: "context-experiments",
+        role: "实验目录",
+        className: "instruction",
+        preview: experimentMatch[1],
+        data: { type: "context_experiments", content: experimentMatch[1] },
+      });
+    }
     return entries;
   }, [activeAgent?.contextSnapshot]);
   useEffect(() => {
     setSelectedTrajectoryEntry((previous) => {
-      if (!previous?.id.startsWith("context-personal-")) return previous;
+      if (!previous?.id.startsWith("context-")) return previous;
       const current = trajectoryContextEntries.find((entry) => entry.id === previous.id);
       return current ? { id: current.id, label: current.role, data: current.data } : null;
     });
@@ -3217,6 +3245,10 @@ export function AppShell() {
             {conversationView === "trajectory" && activeAgent ? (
               <div className={`trajectory-view ${selectedTrajectoryEntry ? "trajectory-view-inspecting" : ""}`}>
                 <div className="trajectory-main">
+                  {activeId === PERSONAL_AGENT_ID && (
+                    <DailySnapshotBar agentId={activeId} updatedAt={activeAgent.contextSnapshot?.dailyUpdatedAt}
+                      busy={isSending || activeAgent.status === "streaming" || activeAgent.status === "starting"} />
+                  )}
                   {activeAgent.messages.length === 0 && activeAgent.activeToolCalls.size === 0 && !activeAgent.streamingThinking && trajectoryContextEntries.length === 0 ? (
                     <div className="trajectory-empty">当前会话还没有轨迹数据</div>
                   ) : (
@@ -3399,7 +3431,7 @@ export function AppShell() {
                       <button type="button" role="tab" aria-selected={trajectoryDetailView === "json"} className={trajectoryDetailView === "json" ? "trajectory-detail-tab-active" : ""} onClick={() => setTrajectoryDetailView("json")}>完整信息</button>
                     </div>
                     <div className="trajectory-detail-body">
-                      {selectedTrajectoryEntry?.id.startsWith("context-personal-") && trajectoryDetailView === "execution" ? (
+                      {(selectedTrajectoryEntry?.id.startsWith("context-personal-") || selectedTrajectoryEntry?.id === "context-experiments") && trajectoryDetailView === "execution" ? (
                         <pre className="trajectory-detail-text">{(selectedTrajectoryEntry.data as { content: string }).content}</pre>
                       ) : selectedTrajectoryEntry && trajectoryDetailView === "execution" ? (
                         (selectedTrajectoryEntry.data as { role?: string } | undefined)?.role === "memory" ? (
