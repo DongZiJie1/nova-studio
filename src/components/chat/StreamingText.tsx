@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Markdown } from "./Markdown";
+import { AssistantBubble } from "./AssistantBubble";
 import type { AgentAvatarId } from "../../lib/agent-avatars";
-import { NovaAvatarImage } from "../common/NovaAvatarImage";
 
 const STREAM_RENDER_INTERVAL_MS = 100;
 
@@ -29,30 +28,12 @@ function useThrottledContent(content: string): string {
   return rendered;
 }
 
-export function StreamingText({ content, avatarId }: { content: string; avatarId: AgentAvatarId }) {
+export function StreamingText({ content, avatarId, author }: { content: string; avatarId: AgentAvatarId; author?: string }) {
   const renderedContent = useThrottledContent(content);
   return (
     <div className="msg-row msg-row-assistant">
-      <div className="msg-avatar msg-avatar-nova">
-        <NovaAvatarImage avatarId={avatarId} />
-      </div>
       <div className="msg-column">
-        <div className="msg-meta">
-          <span className="msg-author">Nova</span>
-          <span className="msg-time">…</span>
-        </div>
-        <div className="msg-bubble msg-bubble-assistant">
-          {renderedContent ? (
-            <Markdown content={renderedContent} highlightCode={false} />
-          ) : (
-            <span className="msg-thinking">
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
-          {renderedContent && <span className="msg-cursor" />}
-        </div>
+        <AssistantBubble content={renderedContent} avatarId={avatarId} author={author} streaming />
       </div>
     </div>
   );

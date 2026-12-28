@@ -1,11 +1,9 @@
 import { memo, useRef, useState, useSyncExternalStore } from "react";
-import { User, FileText, FileCode, FileJson, FileType, Image as ImageIcon, File, ChevronRight, Wrench, Copy, Check, ThumbsUp, ThumbsDown, GitFork, MessageCircle, Route, RotateCcw, Info } from "lucide-react";
+import { FileText, FileCode, FileJson, FileType, Image as ImageIcon, File, ChevronRight, Wrench, Copy, Check, ThumbsUp, ThumbsDown, GitFork, MessageCircle, Route, RotateCcw, Info } from "lucide-react";
 import type { ChatMessage as ChatMessageData, ToolCall } from "../../stores/agent-store";
 import type { AgentAvatarId } from "../../lib/agent-avatars";
-import { NovaAvatarImage } from "../common/NovaAvatarImage";
-import { useSettingsStore } from "../../stores/settings-store";
+import { AssistantBubble } from "./AssistantBubble";
 import { formatMessageTime, localMidnight, subscribeDay } from "./message-time.ts";
-import { Markdown } from "./Markdown";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
 import { MemoryRetrievalCard } from "./MemoryRetrievalCard";
@@ -103,13 +101,6 @@ function getAttIcon(name: string, mimeType: string): { icon: typeof FileText; co
   return { icon: File, color: "#6b7280" };
 }
 
-function UserAvatar() {
-  const avatar = useSettingsStore((state) => state.userAvatar);
-  return <div className="msg-avatar msg-avatar-user">
-    {avatar ? <img src={avatar} alt="用户头像" /> : <User size={20} strokeWidth={2.25} />}
-  </div>;
-}
-
 export function ToolCallList({ tools }: { tools: ToolCall[] }) {
   const grouped = tools.length > 4;
   const [expanded, setExpanded] = useState(false);
@@ -162,6 +153,7 @@ export function MessageTime({ timestamp }: { timestamp: number }) {
 export const ChatMessage = memo(function ChatMessage({
   message,
   userLabel = "You",
+  assistantLabel,
   avatarId,
   showActions = false,
   onFeedback,
@@ -173,6 +165,7 @@ export const ChatMessage = memo(function ChatMessage({
 }: {
   message: ChatMessageData;
   userLabel?: string;
+  assistantLabel?: string;
   avatarId: AgentAvatarId;
   showActions?: boolean;
   onFeedback?: (message: ChatMessageData, rating: "up" | "down" | null) => void;
@@ -225,15 +218,10 @@ export const ChatMessage = memo(function ChatMessage({
 
   return (
     <div className={`msg-row ${isUser ? "msg-row-user" : "msg-row-assistant"}`}>
-      {!isUser && (
-        <div className="msg-avatar msg-avatar-nova">
-          <NovaAvatarImage avatarId={avatarId} />
-        </div>
-      )}
       <div className="msg-column" title={formatMessageTime(message.timestamp)}>
-        {(isUser ? message.sourceAgentId : message.authorLabel || message.proactive) && (
+        {isUser && message.sourceAgentId && (
           <div className="msg-meta">
-            <span className="msg-author">{isUser ? userLabel : (message.authorLabel ?? "Nova")}</span>
+            <span className="msg-author">{userLabel}</span>
           </div>
         )}
 
@@ -287,13 +275,11 @@ export const ChatMessage = memo(function ChatMessage({
             )}
           </div>
         )}
-        <div
-          className={`msg-bubble ${
-            isUser ? "msg-bubble-user" : "msg-bubble-assistant"
-          }`}
-        >
-          {isUser ? message.content : <Markdown content={message.content} />}
-        </div>
+        {isUser ? (
+          <div className="msg-bubble msg-bubble-user">{message.content}</div>
+        ) : (
+          <AssistantBubble content={message.content} avatarId={avatarId} author={message.authorLabel ?? assistantLabel} />
+        )}
         {message.role === "agent_result" && message.sourceAgentId && (
           <div className="agent-result-links" aria-label="子 Agent 结果操作">
             <button type="button" onClick={() => onOpenAgent?.(message.sourceAgentId!, "chat")}><MessageCircle size={13} />打开 Worker 会话</button>
@@ -323,7 +309,6 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         )}
       </div>
-      {isUser && <UserAvatar />}
     </div>
   );
 });

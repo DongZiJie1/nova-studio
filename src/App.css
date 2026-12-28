@@ -12936,7 +12936,7 @@ body {
   content: none;
 }
 
-/* Message bubbles stay opaque over wallpaper and follow the scene's text palette. */
+/* Conversation timestamps follow the active scene. */
 .conversation-time {
   margin: 8px 0 12px;
   text-align: center;
@@ -12958,37 +12958,75 @@ body {
 }
 
 .conversation-thread .msg-column {
-  max-width: max(84%, min(100%, 360px));
+  max-width: 85%;
 }
 
 .conversation-thread .msg-bubble {
   box-sizing: border-box;
   max-width: 100%;
-  padding: 8px 16px;
-  border-radius: 22px;
-  background: #2c2c2e;
-  color: #f5f5f7;
-}
-
-:root[data-theme="arctic-dawn"] [data-custom-background="false"] .msg-bubble-assistant {
-  background: #f2f2f4;
-  color: #1c1c1e;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.58;
+  letter-spacing: .015em;
+  box-shadow: 0 3px 14px rgb(19 73 140 / 7%);
 }
 
 .conversation-thread .msg-bubble-user {
-  background: #00afff;
+  padding: 12px 20px;
+  border-radius: 28px 6px 28px 28px;
+  background: linear-gradient(165deg, white 55%, #f8faff);
+  color: #102e68;
+  font-weight: 500;
+}
+
+.conversation-thread .msg-bubble-assistant {
+  position: relative;
+  padding: 22px 23px 15px;
+  border-radius: 29px 29px 29px 6px;
   color: white;
-  line-height: 1.5;
+  background: linear-gradient(162deg, #2998ee, #047ce4 66%, #0986ed);
 }
 
-:root[data-app-theme="midnight"] .conversation-thread .msg-bubble-assistant {
-  background: #1c2030;
-  color: #e8ebf5;
-  box-shadow: inset 0 0 0 1px rgb(174 190 255 / 8%);
+.conversation-thread .msg-bubble-assistant::before,
+.conversation-thread .msg-bubble-assistant::after {
+  position: absolute;
+  font: 900 48px/1 Arial, sans-serif;
+  color: rgb(255 255 255 / 30%);
+  pointer-events: none;
+  user-select: none;
 }
 
-:root[data-app-theme="midnight"] .conversation-thread .msg-bubble-user {
-  background: #365dcc;
+.conversation-thread .msg-bubble-assistant::before {
+  content: "“";
+  left: 20px;
+  top: 2px;
+}
+
+.conversation-thread .msg-bubble-assistant::after {
+  content: "”";
+  right: 12px;
+  bottom: 10px;
+  height: 32px;
+}
+
+.msg-signature {
+  padding-right: 25px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.msg-signature img {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #102e68;
 }
 
 .conversation-thread .msg-bubble:empty {
@@ -17665,3 +17703,27 @@ summary.analysis-step-row:focus-visible {
 }
 .daily-snapshot-bar button:hover { background: var(--surface-control-hover); }
 .daily-snapshot-bar button:disabled { opacity: .55; cursor: default; }
+
+/* Keep reply typography readable across light and dark wallpapers. */
+.conversation-thread .msg-bubble-assistant .md-body {
+  font-size: inherit;
+  line-height: inherit;
+  --color-text-primary: white;
+  --color-text-secondary: #eff8ff;
+  --color-accent-start: #def4ff;
+  --color-bg-primary: #0a427d;
+}
+:root[data-theme] [data-custom-background] .conversation-thread .msg-bubble-assistant .md-body :is(h1,h2,h3,h4,h5,h6) {
+  background: none;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: white;
+}
+.conversation-thread .msg-bubble-assistant .md-body a {
+  color: white;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -469,6 +469,7 @@ type TrajectoryDetailView = "execution" | "json";
 interface ChatHistoryProps {
   messages: AgentState["messages"];
   agentSenderLabels: Record<string, string>;
+  assistantLabel: string;
   avatarId: AgentState["avatarId"];
   actionableAssistantMessageIds: Set<string>;
   turnFileChangesByAssistantId: Map<string, TurnFileChange[]>;
@@ -481,6 +482,7 @@ interface ChatHistoryProps {
 const ChatHistory = memo(function ChatHistory({
   messages,
   agentSenderLabels,
+  assistantLabel,
   avatarId,
   actionableAssistantMessageIds,
   turnFileChangesByAssistantId,
@@ -501,6 +503,7 @@ const ChatHistory = memo(function ChatHistory({
         )}
       <ChatMessage
         message={message}
+        assistantLabel={assistantLabel}
         userLabel={message.sourceAgentId ? (agentSenderLabels[message.sourceAgentId] ?? "Main Agent") : "User"}
         avatarId={avatarId}
         showActions={actionableAssistantMessageIds.has(message.id)}
@@ -3480,6 +3483,7 @@ export function AppShell() {
                     key={activeAgent.id}
                     messages={chatMessages}
                     agentSenderLabels={agentSenderLabels}
+                    assistantLabel={agentSenderLabels[activeAgent.id]}
                     avatarId={activeAgent.avatarId}
                     actionableAssistantMessageIds={actionableAssistantMessageIds}
                     turnFileChangesByAssistantId={turnFileChangesByAssistantId}
@@ -3492,7 +3496,7 @@ export function AppShell() {
 
                 {/* Streaming text */}
                 {streamingText && activeAgent && (
-                  <StreamingText content={streamingText} avatarId={activeAgent.avatarId} />
+                  <StreamingText author={agentSenderLabels[activeAgent.id]} content={streamingText} avatarId={activeAgent.avatarId} />
                 )}
               </div>
             )}
