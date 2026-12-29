@@ -9,6 +9,10 @@ export const Background = memo(function Background() {
   const isDawn = theme === "arctic-dawn";
   const dim = backgroundDim / 100;
 
+  if (isDawn && !customBgUrl) {
+    return <div className="app-background-layer fixed inset-0 pearl-background" aria-hidden="true" />;
+  }
+
   if (theme === "midnight" && !customBgUrl) {
     return <div className="app-background-layer fixed inset-0 midnight-lake" aria-hidden="true" />;
   }

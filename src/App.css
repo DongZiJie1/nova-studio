@@ -17135,7 +17135,16 @@ summary.analysis-step-row:focus-visible {
 .md-body .katex { font-size: 1.15em; }
 .md-body h6 { margin: 12px 0 6px; font-size: 0.95em; font-weight: 700; line-height: 1.3; }
 
+.pearl-background {
+  background:
+    radial-gradient(ellipse 64% 64% at 66% 42%, #fff 18%, transparent 90%),
+    radial-gradient(ellipse 60% 80% at 108% 85%, #e4dffb, transparent 79%),
+    radial-gradient(ellipse 65% 70% at 5% 98%, #c9e7ff, transparent 79%),
+    linear-gradient(135deg, #e8edfa, #fff 62%, #e2eeff);
+}
+
 /* The personal Agent has one timeline and a fixed feature rail. */
+:root[data-app-theme="arctic-dawn"] [data-custom-background="false"] .studio-sidebar.studio-sidebar-collapsed,
 :root[data-app-theme="midnight"] .studio-sidebar.studio-sidebar-collapsed {
   background: transparent;
   border-color: transparent;
@@ -17144,6 +17153,7 @@ summary.analysis-step-row:focus-visible {
   backdrop-filter: none;
 }
 
+:root[data-app-theme="arctic-dawn"] [data-custom-background="false"] .studio-sidebar.studio-sidebar-collapsed::after,
 :root[data-app-theme="midnight"] .studio-sidebar.studio-sidebar-collapsed::after {
   content: none;
 }
