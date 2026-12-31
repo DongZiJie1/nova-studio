@@ -1053,3 +1053,47 @@
 .project-notes .lab-primary:disabled { opacity: .55; cursor: default; }
 .project-notes .result-editor :is(textarea, .result-preview) { height: max(280px, 55vh); }
 .project-notes [role="alert"] { margin-bottom: 12px; }
+
+.result-image-trigger {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: zoom-in;
+  transition: box-shadow .16s ease;
+}
+.result-image-trigger:is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 2px var(--color-accent-start), 0 4px 14px rgb(0 0 0 / 16%);
+}
+dialog.result-image-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.result-image-dialog::backdrop { background: rgb(8 12 24 / 80%); }
+.result-image-dialog img {
+  display: block;
+  max-width: 94vw;
+  max-height: 90vh;
+  border-radius: 8px;
+}
+.result-image-dialog button {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 65%);
+  color: white;
+  cursor: pointer;
+}
+.result-image-dialog button:hover { background: black; }

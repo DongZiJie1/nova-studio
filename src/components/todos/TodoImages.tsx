@@ -6,7 +6,7 @@ import "./todo-images.css";
 
 const localImage = /^todo-images\/([a-f0-9-]{36})$/;
 
-export function TodoImage({ src, alt }: { src?: string; alt?: string }) {
+export function TodoImage({ src, alt, onPreview }: { src?: string; alt?: string; onPreview?: (url: string) => void }) {
   const id = src?.match(localImage)?.[1];
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
@@ -28,7 +28,20 @@ export function TodoImage({ src, alt }: { src?: string; alt?: string }) {
   }, [id]);
   if (failed) return <span>图片加载失败</span>;
   const source = id ? url : src;
-  return source ? <img className="todo-inline-image" src={source} alt={alt || "图片"} onError={() => setFailed(true)} /> : <span>{id ? "图片加载中…" : alt}</span>;
+  if (!source) return <span>{id ? "图片加载中…" : alt}</span>;
+  const image = <img className="todo-inline-image" src={source} alt={alt || "图片"} onError={() => setFailed(true)} />;
+  if (!onPreview) return image;
+  return (
+    <button type="button" className="result-image-trigger" aria-haspopup="dialog"
+      aria-label={`放大查看${alt || "图片"}`}
+      onClick={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        onPreview(source);
+      }}>
+      {image}
+    </button>
+  );
 }
 
 export const ProgressImage = Node.create({

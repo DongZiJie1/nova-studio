@@ -1,6 +1,8 @@
 import { DescriptionEditor, TodoImage } from "./todos/TodoImages";
 import { datasetPaths, type DatasetPaths } from "./Dataset";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 import { Markdown } from "./chat/Markdown";
 
 import type { Element, Root, RootContent } from "hast";
@@ -47,8 +49,39 @@ function resultLayout() {
 
 const experimentLayoutPlugins = [resultLayout];
 
+function ExperimentImage({ src, alt }: { src?: string; alt?: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState("");
+  return (
+    <>
+      <TodoImage src={src} alt={alt} onPreview={url => {
+        setPreview(url);
+        dialog.current?.showModal();
+      }} />
+      {createPortal(
+        <dialog ref={dialog} className="result-image-dialog" aria-label="图片预览"
+          onClose={event => {
+            event.stopPropagation();
+            setPreview("");
+          }}
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.target === event.currentTarget) dialog.current?.close();
+          }}>
+          <button type="button" aria-label="关闭图片预览" onClick={() => dialog.current?.close()}>
+            <X size={22} />
+          </button>
+          {preview && <img src={preview} alt={alt || "图片"} />}
+        </dialog>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 export function ExperimentMarkdown({ content }: { content: string }) {
-  return <Markdown image={TodoImage} layoutPlugin={experimentLayoutPlugins} content={content} />;
+  return <Markdown image={ExperimentImage} layoutPlugin={experimentLayoutPlugins} content={content} />;
 }
 
 type Values = Record<string, string>;
